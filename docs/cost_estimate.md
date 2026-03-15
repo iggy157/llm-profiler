@@ -1,4 +1,7 @@
-# API コスト・実行時間推定レポート
+# コスト・実行時間推定
+
+8 モデル全有効時の API コストと実行時間の推定値。
+モデル別単価は `config/costs.yaml`、MP スコアと閾値は `data/mp_scores/scores.yaml` と `config/axes.yaml` を参照。
 
 ## 前提条件
 
@@ -134,42 +137,7 @@ thinking.enabled=true の場合、思考量が制限されるため **レイテ�
 
 ---
 
-## 6. MP 層の現状
-
-### スコア一覧
-
-| モデル | M1 (GPQA) | M2 (IFBench) | M3 (SimpleQA) | M4 (AA-LCR) |
-|---|---|---|---|---|
-| GPT-4o | 0.534 | 0.821 | 0.385 | 0.612 |
-| GPT-4o mini | null | null | null | null |
-| GPT-5.2 | 0.967 | 0.891 | 0.812 | 0.743 |
-| Claude Opus 4.5 | 0.876 | 0.923 | 0.734 | 0.812 |
-| Claude Sonnet 4.5 | 0.801 | 0.887 | 0.668 | 0.741 |
-| Claude Haiku 4.5 | null | null | null | null |
-| Gemini 2.5 Pro | 0.918 | 0.843 | 0.761 | 0.831 |
-| Gemini 3 Pro | 0.940 | 0.867 | 0.789 | 0.856 |
-
-### ドメイン別閾値
-
-| ドメイン | M1 | M2 | M3 | M4 |
-|---|---|---|---|---|
-| werewolf | 0.5 | 0.5 | 0.3 | 0.4 |
-| customer_support | 0.6 | 0.7 | 0.7 | 0.4 |
-| negotiation | 0.7 | 0.6 | 0.4 | 0.5 |
-| creative | 0.5 | 0.4 | 0.3 | 0.3 |
-
-### フィルタ通過結果
-
-| ドメイン | 通過 | 未達 | 主な落選理由 |
-|---|---|---|---|
-| werewolf | 6 モデル | mini, Haiku | スコア未登録 |
-| customer_support | 4 モデル | GPT-4o, mini, Sonnet, Haiku | GPT-4o: M3=0.385<0.7 |
-| negotiation | 5 モデル | GPT-4o, mini, Haiku | GPT-4o: M1=0.534<0.7 |
-| creative | 6 モデル | mini, Haiku | スコア未登録 |
-
----
-
-## 7. 推奨運用
+## 6. 推奨運用
 
 1. **初回パイロット**: GPT-4o mini + Haiku（非 thinking・$0.69）で動作確認
 2. **コスト検証**: `thinking.enabled: true` + 主要 2 モデルで ~$19

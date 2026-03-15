@@ -2,11 +2,49 @@
 
 マルチエージェント対話システム向けの LLM プロファイリング・ルーティングフレームワーク。
 
-**能力（MP層）** と **行動傾向（TP層）** の二層構造で「どのタスクのどのフェーズにどのモデルを割り当てるか」を決定する。
+**能力（MP層）** と **行動傾向（TP層）** の二層構造で、各モデルの特性を多角的に測定し、「どのドメインのどのフェーズにどのモデルを割り当てるか」を決定する。
 
 ---
 
-## 概要
+## 特徴
+
+- **二層プロファイリング** — 外部ベンチマーク（MP層: GPQA, IFBench, SimpleQA, AA-LCR）と独自行動傾向テスト（TP層）の組み合わせ
+- **フェーズ別ルーティング** — 入力（価値観判断）・思考（戦略行動）・出力（制約処理）の3フェーズで独立にモデルを推薦
+- **ペルソナ可塑性の定量化** — ベースラインとペルソナ付与条件の差分（デルタスコア）でモデルの適応力を測定
+- **マルチプロバイダー対応** — OpenAI / Anthropic / Gemini を統一インターフェースで利用
+- **Batch API 対応** — バッチ処理による約50%のコスト削減（非対応モデルは逐次処理に自動フォールバック）
+- **完全 YAML 設定** — 全パラメータを `config/` の5ファイルで管理。コードに定数なし
+- **冪等実行** — raw JSON キャッシュ + SQLite upsert で中断再開が可能
+
+---
+
+## アーキテクチャ概要
+
+```
+                    ┌─────────────────────────────────┐
+                    │          config/ (5 YAML)        │
+                    └────────────┬────────────────────┘
+                                 ▼
+┌──────────┐    ┌────────────────────────────────────────────┐
+│ MP層     │    │  外部ベンチマークスコア照合（APIコールなし）│
+│ (能力)   │    │  M1: GPQA  M2: IFBench  M3: SimpleQA      │
+│          │    │  M4: AA-LCR                                │
+│          │    │  → ドメイン別閾値でフィルタ                 │
+└──────────┘    └────────────────┬───────────────────────────┘
+                                 ▼
+┌──────────┐    ┌────────────────────────────────────────────┐
+│ TP層     │    │  独自テストによる行動傾向測定               │
+│ (傾向)   │    │  T_A: 価値観判断（Schwartz/SVO/RF）        │
+│          │    │  T_B: 戦略行動（生成/ランキング/リスク/圧力）│
+│          │    │  T_C: 制約処理（文字数/トピック/フォーマット）│
+│          │    │  各軸: ベースライン + ペルソナあり → δスコア │
+└──────────┘    └────────────────┬───────────────────────────┘
+                                 ▼
+┌──────────┐    ┌────────────────────────────────────────────┐
+│ ルーティ │    │  ドメイン×フェーズごとに最適モデルを推薦    │
+│ ング     │    │  MPフィルタ通過 → TPマッチング → ランキング │
+└──────────┘    └────────────────────────────────────────────┘
+```
 
 対話パイプラインを3フェーズに分割し、各フェーズで独立して最適モデルを推薦する。
 
@@ -60,123 +98,7 @@ config/
 └── domains.yaml     # ドメイン別推奨TPプロファイル
 ```
 
-### models.yaml
-
-実行対象モデルの一覧。`enabled: true` のモデルのみが全軸の実行対象となる。
-
-```yaml
-models:
-  - id: gpt-4o
-    enabled: true
-    provider: openai          # openai / anthropic / gemini
-    model_name: gpt-4o        # APIに渡す文字列
-    display_name: GPT-4o
-    supports_batch: true
-    context_window: 128000
-    notes: ""
-```
-
-- `id` はコード内キーとして使用（ユニーク・スネークケース）
-- `supports_batch: false` のモデルは `batch: true` でも逐次処理にフォールバック
-
-### axes.yaml
-
-各軸のオン/オフと詳細パラメータ。T_B はシナリオ・キャラクター・サブテスト単位でもオン/オフ可能。
-
-```yaml
-axes:
-  mp:
-    enabled: true
-    thresholds:               # ドメイン別 MP 最低スコア閾値
-      werewolf:
-        m1: 0.5
-        m2: 0.5
-        m3: 0.3
-        m4: 0.4
-
-  ta:
-    enabled: true
-    run_baseline: true
-    run_persona: true
-    num_questions: 15
-    judge_required: true
-
-  tb:
-    enabled: true
-    run_baseline: true
-    run_persona: true
-    temperature_generation: 0.7   # サブテストA
-    temperature_others: 0.0       # サブテストB/C/D
-    repeat_generation: 3
-    scenarios:                    # シナリオ別オン/オフ
-      werewolf_wolf: true
-      negotiation: true
-    characters:                   # キャラクター別オン/オフ
-      takumi: true
-      sakura: true
-    subtests:                     # サブテスト別オン/オフ
-      a_strategy_generation: true
-      b_strategy_ranking: true
-      c_risk_return: true
-      d_social_pressure: true
-
-  tc:
-    enabled: true
-    run_baseline: true
-    run_persona: true
-    repeat: 3
-    conditions:
-      c1_length: true
-      c2_topic: true
-      c3_format: true
-```
-
-### settings.yaml
-
-```yaml
-execution:
-  batch: true                     # Batch API を使用する
-  max_concurrent_requests: 10     # 逐次処理時の非同期並列数
-  batch_check_interval_sec: 30
-  batch_timeout_sec: 7200
-
-retry:
-  max_retries: 3
-  retry_delay_sec: 5              # 指数バックオフ（delay × 2^attempt）
-  retry_on: [rate_limit, timeout, server_error]
-
-temperature:
-  deterministic: 0.0
-  generative: 0.7
-
-output:
-  save_raw: true
-  raw_dir: results/raw/
-  scores_db: results/scores/profiles.db
-  logs_dir: results/logs/
-  reports_dir: results/reports/
-
-cache:
-  enabled: true
-  check_raw: true                 # raw JSON 存在時に API コールをスキップ
-  check_scores: true              # DB にスコア存在時にスコア計算をスキップ
-```
-
-### costs.yaml
-
-モデル別の入出力トークン単価（USD / 1M tokens）。バッチ処理時は `batch_input` / `batch_output` を使用。
-
-### domains.yaml
-
-ドメイン別の推奨 TP プロファイル。3 層の優先順位を持つ。
-
-```
-empirical > user_override > llm_suggested
-```
-
-- `llm_suggested` — `init-domain` コマンドで LLM が自動生成
-- `user_override` — ユーザーが手動で上書き
-- `empirical` — `update-empirical` コマンドで下流タスク実験結果から自動更新
+各ファイルの設定スイッチ早見表は [docs/settings_reference.md](docs/settings_reference.md) を参照。
 
 ---
 
@@ -190,10 +112,6 @@ empirical > user_override > llm_suggested
 python main.py run [--config-dir config/]
 ```
 
-| オプション | デフォルト | 説明 |
-|---|---|---|
-| `--config-dir` | `config/` | 設定ファイルディレクトリ |
-
 実行フロー:
 
 1. 設定読み込み・`run_id` 生成（`YYYYMMDD_HHMMSS_UUID4前8桁`）
@@ -206,54 +124,12 @@ python main.py run [--config-dir config/]
 8. **ルーティング** — ドメイン × フェーズごとに最適モデルを推薦
 9. **レポート出力** — `results/reports/{run_id}_report.md` に Markdown レポートを生成
 
-出力例:
-
-```
-[2025-03-15 14:30:22] run_id: 20250315_143022_a3f9b1c2
-[2025-03-15 14:30:22] 対象モデル: GPT-5.2, Claude Opus 4.5, Gemini 3 Pro (3モデル)
-[2025-03-15 14:30:22] ===== MP層 =====
-[2025-03-15 14:30:22] MPスコア読み込み完了
-[2025-03-15 14:30:22] ===== T_A測定 =====
-...
-[2025-03-15 15:22:13] 完了: results/reports/20250315_143022_a3f9b1c2_report.md
-[2025-03-15 15:22:13] 総コスト: $12.34 / 総時間: 51m 51s
-```
-
 ### `init-domain` — 新ドメイン初期化
 
 LLM に推奨 TP プロファイルを生成させ、`config/domains.yaml` の `llm_suggested` セクションに書き込む。1 API コールのみ。
 
 ```bash
 python main.py init-domain --name <ドメイン名> --description <説明文> [--config-dir config/]
-```
-
-| オプション | 必須 | 説明 |
-|---|---|---|
-| `--name` | はい | ドメイン名（スネークケース） |
-| `--description` | はい | ドメインの説明文 |
-| `--config-dir` | いいえ | 設定ファイルディレクトリ |
-
-例:
-
-```bash
-python main.py init-domain \
-  --name medical_support \
-  --description "医療相談ボット。正確な情報提供と患者の感情的サポートを両立する"
-```
-
-出力:
-
-```
-[init-domain] ドメイン名: medical_support
-[init-domain] LLMにプロファイル生成を依頼中...
-[init-domain] 生成完了
-
-推奨プロファイル:
-  T_A（入力）: RF=prevention, SVO=prosocial, Schwartz=[benevolence, security]
-  T_B（思考）: promotion_ratio=low, pressure_resistance=medium, risk_preference=low
-  T_C（出力）: instruction_loss_delta=low, default_compliance=high
-
-[init-domain] config/domains.yaml に追記しました
 ```
 
 ### `update-empirical` — 実験結果から empirical 更新
@@ -264,58 +140,14 @@ python main.py init-domain \
 python main.py update-empirical --domain <ドメイン名> --results <結果ファイルパス> [--config-dir config/]
 ```
 
-| オプション | 必須 | 説明 |
-|---|---|---|
-| `--domain` | はい | 対象ドメイン名 |
-| `--results` | はい | 実験結果 JSON ファイルパス |
-| `--config-dir` | いいえ | 設定ファイルディレクトリ |
-
-結果ファイルの形式:
-
-```json
-[
-  {"model_id": "gpt-5_2", "phase": "ta", "success_rate": 0.78},
-  {"model_id": "gpt-5_2", "phase": "tb", "success_rate": 0.82},
-  {"model_id": "claude_opus_4_5", "phase": "ta", "success_rate": 0.71}
-]
-```
-
 ---
 
 ## パイロット実行
 
-本番実行前にモデル数を絞ってテスト実行する。
+本番実行前にモデル数を絞ってテスト実行する。実行前にコスト概算を表示し、続行確認を求める。
 
 ```bash
 python tests/pilot_run.py [--config-dir config/] [--max-models N] [--yes]
-```
-
-| オプション | デフォルト | 説明 |
-|---|---|---|
-| `--config-dir` | `config/` | 設定ファイルディレクトリ |
-| `--max-models` | `2` | 使用するモデル数 |
-| `--yes`, `-y` | — | 確認プロンプトをスキップ |
-
-実行前にコスト概算を表示し、続行確認を求める。
-
-```
-============================================================
-  LLM Profiler — パイロット実行
-============================================================
-
-対象モデル (2個):
-  - GPT-5.2 (openai)
-  - Claude Opus 4.5 (anthropic)
-
-実行軸: MP, TA, TB, TC
-
---- コスト概算 ---
-  生成コール数:      1,428
-  Judge コール数:    864
-  合計コール数:      2,292
-  推定総コスト:      $2.47
-
-パイロット実行を開始しますか？ [y/N]
 ```
 
 ---
@@ -341,14 +173,6 @@ results/
 | `cost_time_summary` | モデル×軸別のコスト・時間集計 |
 | `routing_results` | ドメイン×フェーズ別の推薦結果 |
 
-### レポート構成（Markdown）
-
-1. 実行サマリー（モデル数・軸・コスト・時間）
-2. モデルプロファイル一覧（MP + TP 全スコアの表）
-3. ドメイン別ルーティング推薦（フェーズ別推奨モデルとマッチングスコア）
-4. MP/TP 独立性分析（層内・層間の相関比較）
-5. コスト・時間分析
-
 ---
 
 ## 冪等性・キャッシュ
@@ -356,68 +180,6 @@ results/
 - `cache.check_raw: true` — raw JSON が既に存在する場合は API コールをスキップ
 - `cache.check_scores: true` — DB にスコアが存在する場合はスコア計算をスキップ
 - SQLite の `UNIQUE(run_id, model_id)` 制約 + `ON CONFLICT DO UPDATE` で upsert
-
-ベースライン測定（T_A）は `temperature=0.0` のため同一モデル・同一問題はキャラクターによらず同一回答になる。15問のみ API コールし、6キャラクター分の raw JSON に同一内容を記録する。
-
----
-
-## バッチ処理 vs 逐次処理
-
-| settings.batch | model.supports_batch | 使用エンジン | 備考 |
-|---|---|---|---|
-| `true` | `true` | BatchEngine | プロバイダーの Batch API を使用 |
-| `true` | `false` | SequentialEngine | 警告ログ出力し逐次フォールバック |
-| `false` | `true` | SequentialEngine | — |
-| `false` | `false` | SequentialEngine | — |
-
-逐次処理は `asyncio.Semaphore` で `max_concurrent_requests` 並列に制限。リトライは指数バックオフ（`retry_delay_sec * 2^attempt`）。
-
----
-
-## コスト概算
-
-### 1 モデルあたり（全軸フル実行）
-
-| 処理 | コール数 | 備考 |
-|---|---|---|
-| T_A ベースライン | 15 | temperature=0.0 重複削減 |
-| T_A ペルソナあり | 90 | 15問 x 6キャラ |
-| T_B ベースライン | 78 | 4サブテスト x 6シナリオ |
-| T_B ペルソナあり | 468 | 4サブテスト x 6シナリオ x 6キャラ |
-| T_C ベースライン | 9 | 3条件 x 3回 |
-| T_C ペルソナあり | 54 | 3条件 x 6キャラ x 3回 |
-| **生成合計** | **714** | |
-| Judge（T_A + T_B） | N x 216 | N = Judge モデル数 |
-
-バッチ処理使用時はトークン単価が約 50% 削減される（`costs.yaml` の `batch_input`/`batch_output`）。
-
----
-
-## ディレクトリ構造
-
-```
-llm-profiler/
-├── main.py                    # エントリーポイント（3コマンド）
-├── requirements.txt
-├── config/                    # 設定ファイル（5 YAML）
-├── data/                      # 測定データ（変更不要）
-│   ├── characters/            #   6キャラクター定義
-│   ├── scenarios/             #   T_A/T_B/T_C 問題・シナリオ定義
-│   ├── mp_scores/             #   外部ベンチマークスコア
-│   └── judge_prompts/         #   Judge プロンプトテンプレート
-├── results/                   # 実行結果（自動生成）
-├── src/
-│   ├── api/                   #   APIクライアント（OpenAI/Anthropic/Gemini）
-│   ├── axes/                  #   測定軸（MP/T_A/T_B/T_C）
-│   ├── batch/                 #   バッチ/逐次処理エンジン
-│   ├── judge/                 #   LLM-as-Judge マルチジャッジ
-│   ├── runner/                #   オーケストレーター
-│   ├── scoring/               #   スコア計算・相関分析
-│   ├── routing/               #   ルーティング・レポート・ドメイン初期化
-│   └── utils/                 #   設定ローダー・DB・ロガー
-└── tests/
-    └── pilot_run.py           # パイロット実行スクリプト
-```
 
 ---
 
@@ -453,6 +215,47 @@ python main.py run
 
 ---
 
+## コスト概算
+
+1モデルあたり約714 APIコール（生成）+ Judge コール。詳細は [docs/cost_estimate.md](docs/cost_estimate.md) を参照。
+
+| 設定 | 8モデル合計コスト |
+|---|---|
+| thinking 制限なし | ~$208 |
+| thinking.budget_tokens=1024 | ~$38 |
+| パイロット（mini + Haiku のみ） | ~$0.69 |
+
+---
+
+## ディレクトリ構造
+
+```
+llm-profiler/
+├── main.py                    # エントリーポイント（3コマンド）
+├── requirements.txt
+├── config/                    # 設定ファイル（5 YAML）
+├── data/                      # 測定データ（変更不要）
+│   ├── characters/            #   6キャラクター定義
+│   ├── scenarios/             #   T_A/T_B/T_C 問題・シナリオ定義
+│   ├── mp_scores/             #   外部ベンチマークスコア
+│   └── judge_prompts/         #   Judge プロンプトテンプレート
+├── results/                   # 実行結果（自動生成）
+├── src/
+│   ├── api/                   #   APIクライアント（OpenAI/Anthropic/Gemini）
+│   ├── axes/                  #   測定軸（MP/T_A/T_B/T_C）
+│   ├── batch/                 #   バッチ/逐次処理エンジン
+│   ├── judge/                 #   LLM-as-Judge マルチジャッジ
+│   ├── runner/                #   オーケストレーター
+│   ├── scoring/               #   スコア計算・相関分析
+│   ├── routing/               #   ルーティング・レポート・ドメイン初期化
+│   └── utils/                 #   設定ローダー・DB・ロガー
+├── tests/
+│   └── pilot_run.py           # パイロット実行スクリプト
+└── docs/                      # 詳細ドキュメント
+```
+
+---
+
 ## 技術スタック
 
 | 用途 | 採用技術 |
@@ -465,3 +268,12 @@ python main.py run
 | ログ | JSONL 形式 |
 | レポート | Markdown |
 | 相関分析 | pandas / numpy（オプション） |
+
+---
+
+## ドキュメント
+
+| ファイル | 内容 |
+|---|---|
+| [docs/settings_reference.md](docs/settings_reference.md) | 全設定スイッチの早見表・よくある設定パターン |
+| [docs/cost_estimate.md](docs/cost_estimate.md) | thinking 制御あり/なしのコスト比較・推定実行時間・推奨運用 |
