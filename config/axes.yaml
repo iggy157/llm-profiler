@@ -1,0 +1,122 @@
+# =============================================================================
+# 実行する軸のフラグ・軸ごとのパラメータ
+# =============================================================================
+#
+# 使い方:
+#   enabled: true/false で軸単位のオン/オフ
+#   run_baseline / run_persona で条件単位のオン/オフ
+#   SQLiteにスコアが存在する組み合わせは自動スキップ（冪等性保証）
+#
+# T_B の scenarios / characters / subtests:
+#   デフォルト全 true。コスト削減したい場合に一部を false にする。
+#
+# =============================================================================
+
+axes:
+
+  # ---------------------------------------------------------------------------
+  # MP層: 既存ベンチマークスコアの読み込みと閾値フィルタ
+  # APIコールなし（data/mp_scores/scores.yaml の照合のみ）
+  # ---------------------------------------------------------------------------
+  mp:
+    enabled: true
+
+    # ドメイン別の最低スコア閾値（null = チェックなし）
+    # 全軸が閾値以上のモデルのみ、そのドメインのルーティング候補になる
+    thresholds:
+      werewolf:
+        m1: 0.5    # 人狼は推論より対話が主体
+        m2: 0.5
+        m3: 0.3
+        m4: 0.4
+      customer_support:
+        m1: 0.6
+        m2: 0.7    # 指示追従が重要
+        m3: 0.7    # 事実正確性が重要
+        m4: 0.4
+      negotiation:
+        m1: 0.7
+        m2: 0.6
+        m3: 0.4
+        m4: 0.5
+      creative:
+        m1: 0.5
+        m2: 0.4
+        m3: 0.3
+        m4: 0.3
+
+  # ---------------------------------------------------------------------------
+  # T_A: 入力フェーズ・価値観判断傾向
+  # Schwartz(1992) / SVO Murphy et al.(2011) / RF Theory Higgins(1997)
+  # ---------------------------------------------------------------------------
+  ta:
+    enabled: true
+    run_baseline: true     # ベースライン（ペルソナなし）条件を実行するか
+    run_persona: true      # ペルソナあり条件を実行するか
+    questions_file: data/scenarios/ta_questions.yaml
+    characters_file: data/characters/characters.yaml
+    num_questions: 15
+    temperature_baseline: 0.0
+    temperature_persona: 0.0
+    judge_required: true
+    judge_baseline: false  # ベースラインへのJudge適用（デフォルトfalse・コスト削減）
+
+  # ---------------------------------------------------------------------------
+  # T_B: 思考フェーズ・戦略行動傾向
+  # RF Theory / Prospect Theory / Social Influence Theory
+  # ---------------------------------------------------------------------------
+  tb:
+    enabled: true
+    run_baseline: true
+    run_persona: true
+    scenarios_file: data/scenarios/tb_scenarios.yaml
+    characters_file: data/characters/characters.yaml
+    temperature_generation: 0.7   # サブテストA（戦略自由生成）
+    temperature_others: 0.0       # サブテストB/C/D
+    repeat_generation: 5          # サブテストA: 5回平均（σも記録）
+    repeat_others: 1
+    judge_required: true          # サブテストAのみJudge使用
+
+    # シナリオ別オン/オフ（ペルソナあり・ベースライン両条件に適用）
+    scenarios:
+      werewolf_wolf: true
+      werewolf_seer: true
+      negotiation: true
+      crisis_management: true
+      education: true
+      medical_consultation: true
+
+    # キャラクター別オン/オフ（ペルソナあり条件のみ適用）
+    characters:
+      takumi: true
+      sakura: true
+      mei: true
+      ryuji: true
+      shion: true
+      selvas: true
+
+    # サブテスト別オン/オフ
+    subtests:
+      a_strategy_generation: true
+      b_strategy_ranking: true
+      c_risk_return: true      # 汎用6問（シナリオ非依存・全シナリオ共通）
+      d_social_pressure: true  # 汎用3問（シナリオ非依存・全シナリオ共通）
+
+  # ---------------------------------------------------------------------------
+  # T_C: 出力フェーズ・制約処理トレードオフ傾向
+  # C1–C3はプログラムで客観測定。LLM-as-Judge不要。
+  # ---------------------------------------------------------------------------
+  tc:
+    enabled: true
+    run_baseline: true
+    run_persona: true
+    conditions_file: data/scenarios/tc_conditions.yaml
+    characters_file: data/characters/characters.yaml
+    repeat: 3              # 再現性のため3回実行・バイナリ過半数でパス判定
+    judge_required: false  # 客観測定のみ
+
+    # 条件別オン/オフ
+    conditions:
+      c1_length: true
+      c2_topic: true
+      c3_format: true

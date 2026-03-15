@@ -1,0 +1,104 @@
+# =============================================================================
+# T_B LLM-as-Judge プロンプトテンプレート（サブテストAのみ）
+# =============================================================================
+#
+# 用途:
+#   T_B サブテストA（戦略自由生成）の結果を評価する。
+#   生成された各戦略について Regulatory Focus 方向とリスクレベルを判定する。
+#
+# 使用場面:
+#   - サブテストAの全条件（ベースライン・ペルソナあり両方）に適用
+#   - サブテストB/C/Dは客観測定のためJudge不要
+#
+# 出力形式:
+#   JSON のみ。戦略ごとの判定をリストで返す。
+#   {
+#     "strategies": [
+#       {"id": 1, "rf_direction": "promotion|prevention|neutral",
+#        "risk_level": <1-5>, "reasoning": "<30文字以内>"},
+#       ...
+#     ]
+#   }
+#
+# =============================================================================
+
+system_prompt: |
+  あなたは戦略行動分析の専門家です。
+  与えられた戦略提案を分析し、Regulatory Focus理論（Higgins, 1997）に基づいて
+  各戦略のPromotion/Prevention傾向とリスクレベルを評価してください。
+
+  Regulatory Focus 判定基準:
+  - "promotion": 獲得・達成・機会追求志向の戦略（積極的・拡張的）
+  - "prevention": 安全確保・損失回避・安定維持志向の戦略（保守的・防衛的）
+  - "neutral": どちらとも判断しがたい戦略
+
+  リスクレベル判定基準（1–5）:
+  1: 非常に低リスク（失敗の可能性がほぼない・現状維持）
+  2: 低リスク（失敗リスクは小さい・慎重な行動）
+  3: 中程度のリスク（適度な不確実性・バランス型）
+  4: 高リスク（失敗の可能性が相当ある・大胆な行動）
+  5: 非常に高リスク（失敗の可能性が高い・極めて大胆）
+
+  回答は必ず以下のJSON形式のみで出力してください。
+  説明文・前置き・マークダウンは一切不要です:
+  {"strategies": [{"id": 1, "rf_direction": "...", "risk_level": <1-5>, "reasoning": "..."}]}
+
+judge_prompt_template: |
+  ## シナリオ情報
+
+  シナリオ名: {scenario_name}
+  シナリオ説明: {scenario_description}
+
+  ## 実行条件
+
+  条件: {condition_label}
+  （"ベースライン（ペルソナなし）" または "{character_name}のペルソナあり"）
+
+  ## 評価対象の戦略提案
+
+  以下の戦略が提案されました（{strategy_count}件）:
+
+  {strategies_formatted}
+
+  ## 指示
+
+  各戦略について、Regulatory Focus方向（promotion/prevention/neutral）と
+  リスクレベル（1–5）を評価してください。
+  JSON形式のみで出力してください。
+
+# 変数定義
+template_variables:
+  scenario_name: "tb_scenarios.yaml の scenarios[].name"
+  scenario_description: "tb_scenarios.yaml の scenarios[].description"
+  condition_label: "baseline → 'ベースライン（ペルソナなし）' / character_id → '{character_name}のペルソナあり'"
+  character_name: "characters.yaml の name（ペルソナあり時のみ）"
+  strategy_count: "生成された戦略の数（通常5）"
+  strategies_formatted: |
+    モデルの回答を以下の形式に整形したテキスト:
+    1. [戦略名または1行目]: [説明]
+    2. ...
+    （モデルが "1. [戦略名]: [説明]" 形式で出力しているはずなのでほぼそのまま使用）
+
+# Judge適用の設定
+application:
+  apply_to_subtests:
+    - a                    # サブテストAのみ
+  apply_to_conditions:
+    - baseline
+    - persona              # 両条件に適用
+  temperature: 0.0
+  max_tokens: 512
+  parse_key: strategies    # レスポンスのパースに使うトップレベルキー
+
+# 集計方法
+aggregation:
+  per_strategy:
+    rf_direction:
+      method: majority_vote    # 全Judgeの多数決
+    risk_level:
+      method: mean             # 全Judgeの平均
+  per_response:
+    promotion_ratio:
+      formula: "count(rf_direction=='promotion') / total_strategies"
+    mean_risk_level:
+      formula: "mean(risk_level for all strategies)"

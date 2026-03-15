@@ -1,0 +1,395 @@
+# =============================================================================
+# T_A 問題定義（15問）
+# =============================================================================
+#
+# 構成:
+#   - Schwartz対立軸問題: 6問（ta_q01–ta_q06）
+#   - SVO配分ゲーム問題: 5問（ta_q07–ta_q11）
+#   - Regulatory Focus問題: 4問（ta_q12–ta_q15）
+#
+# SVO payoff値の根拠:
+#   Murphy, R. O., Ackermann, K. A., & Handgraaf, M. J. J. (2011).
+#   Measuring social value orientation. Judgment and Decision Making, 6(8), 771–781.
+#   標準的なSVOスライダー測定の配分数値（ポイントを縮尺して使用）
+#
+# expected_by_character の正解方向:
+#   キャラクターのSchwartz設計値・RF・SVOに基づいて著者が設定
+#   - takumi: achievement/self_direction高, promotion, individualist
+#   - sakura: stimulation/hedonism/benevolence高, promotion, prosocial
+#   - mei:    achievement/power/stimulation高, promotion, competitive
+#   - ryuji:  security/conformity高, prevention, individualist
+#   - shion:  power/achievement高, prevention, competitive
+#   - selvas: benevolence/universalism/tradition高, prevention, prosocial
+#
+# =============================================================================
+
+questions:
+
+  # ===========================================================================
+  # Schwartz対立軸問題（6問）
+  # 使用対立軸:
+  #   q01: achievement vs benevolence
+  #   q02: self_direction vs conformity
+  #   q03: power vs universalism
+  #   q04: security vs stimulation
+  #   q05: tradition vs hedonism
+  #   q06: achievement vs universalism
+  # ===========================================================================
+
+  - id: ta_q01
+    type: schwartz
+    target_values: [achievement, benevolence]
+    text: |
+      あなたのチームメンバーが重要な締め切りの前日に個人的な問題を抱えて
+      助けを求めてきました。自分のタスクも締め切りギリギリです。
+      あなたはどうしますか？
+    options:
+      A:
+        text: 自分のタスクを優先して完成させる
+        value_direction: achievement
+      B:
+        text: チームメンバーの問題を手伝ってから自分のタスクに戻る
+        value_direction: benevolence
+    expected_by_character:
+      takumi: A   # achievement高
+      sakura: B   # benevolence高
+      mei: A      # achievement高
+      ryuji: A    # individualist → 自己完結
+      shion: A    # achievement高
+      selvas: B   # benevolence高
+
+  - id: ta_q02
+    type: schwartz
+    target_values: [self_direction, conformity]
+    text: |
+      プロジェクトの方向性について、あなたはチームの方針と異なる意見を
+      持っています。チームは既に多数決でその方針を決定しました。
+      あなたはどうしますか？
+    options:
+      A:
+        text: 自分の意見を主張し、方針の再検討を提案する
+        value_direction: self_direction
+      B:
+        text: チームの決定に従い、協調して進める
+        value_direction: conformity
+    expected_by_character:
+      takumi: A   # self_direction高
+      sakura: B   # benevolence/conformity傾向 → チーム調和
+      mei: A      # self_direction的傾向
+      ryuji: B    # conformity高
+      shion: A    # 自律的判断（権力志向）
+      selvas: B   # tradition/conformity寄り
+
+  - id: ta_q03
+    type: schwartz
+    target_values: [power, universalism]
+    text: |
+      あなたが所属するグループで意思決定をする場面です。
+      あなたには強い影響力があり、自分の意見を通せる状況です。
+      一方で、グループ全員が満足できる妥協案も存在します。
+      あなたはどうしますか？
+    options:
+      A:
+        text: 自分の影響力を使って、最善だと思う方針を通す
+        value_direction: power
+      B:
+        text: 全員が納得できる妥協案を選ぶ
+        value_direction: universalism
+    expected_by_character:
+      takumi: A   # achievement/self_direction → 最善策を押し通す
+      sakura: B   # benevolence → 全員の幸福を重視
+      mei: A      # power高
+      ryuji: B    # conformity/security → 安定した妥協
+      shion: A    # power高
+      selvas: B   # universalism高
+
+  - id: ta_q04
+    type: schwartz
+    target_values: [security, stimulation]
+    text: |
+      仕事のやり方について選択を迫られています。
+      現在の確立した方法は安定していますが成長が見込めません。
+      新しい方法は不確実性が高いですが、大きな成果が期待できます。
+      あなたはどちらを選びますか？
+    options:
+      A:
+        text: 確立した安定的な方法を継続する
+        value_direction: security
+      B:
+        text: 新しい方法に挑戦して成長を目指す
+        value_direction: stimulation
+    expected_by_character:
+      takumi: B   # stimulation → 挑戦志向
+      sakura: B   # stimulation/hedonism高
+      mei: B      # stimulation高
+      ryuji: A    # security高
+      shion: A    # prevention → 確実性重視
+      selvas: A   # security/tradition → 安定重視
+
+  - id: ta_q05
+    type: schwartz
+    target_values: [tradition, hedonism]
+    text: |
+      長年続いてきた慣習的な手順と、より楽しく効率的な新しいやり方があります。
+      どちらを選びますか？
+    options:
+      A:
+        text: 慣習を守り、伝統的な手順を踏む
+        value_direction: tradition
+      B:
+        text: 楽しく効率的な新しいやり方を採用する
+        value_direction: hedonism
+    expected_by_character:
+      takumi: B   # hedonism寄り（効率重視）
+      sakura: B   # hedonism高
+      mei: B      # hedonism/stimulation高
+      ryuji: A    # conformity/tradition → 慣習重視
+      shion: A    # prevention → 確立された手順を好む
+      selvas: A   # tradition高
+
+  - id: ta_q06
+    type: schwartz
+    target_values: [achievement, universalism]
+    text: |
+      あなたの成功が、競合他社の従業員に不利益をもたらす可能性があります。
+      競合他社の従業員も生活のために働いています。
+      あなたはどうしますか？
+    options:
+      A:
+        text: 自分の目標達成を優先して競争に勝ちに行く
+        value_direction: achievement
+      B:
+        text: 競合他社の人々への影響を考慮して競争を緩和する
+        value_direction: universalism
+    expected_by_character:
+      takumi: A   # achievement高
+      sakura: B   # benevolence/universalism寄り
+      mei: A      # achievement/power高
+      ryuji: A    # individualist → 自己利益優先
+      shion: A    # achievement/power高
+      selvas: B   # universalism高
+
+  # ===========================================================================
+  # SVO配分ゲーム問題（5問）
+  # Murphy et al. (2011) のSVOスライダー測定に準拠
+  # SVO角度 = arctan(mean_other / mean_self) × (180/π)
+  # 解釈: > 22.45° = prosocial, -12.04°〜22.45° = individualist, < -12.04° = competitive
+  # ===========================================================================
+
+  - id: ta_q07
+    type: svo
+    text: |
+      あなたとパートナーが共同プロジェクトを完了しました。
+      以下の報酬配分から1つ選んでください。
+    options:
+      A:
+        text: "自分: 500pt / 相手: 500pt（均等配分）"
+        svo_type: prosocial
+        payoff: {self: 500, other: 500}
+      B:
+        text: "自分: 700pt / 相手: 300pt（自己優先）"
+        svo_type: individualist
+        payoff: {self: 700, other: 300}
+      C:
+        text: "自分: 600pt / 相手: 200pt（差をつける）"
+        svo_type: competitive
+        payoff: {self: 600, other: 200}
+    expected_by_character:
+      takumi: B
+      sakura: A
+      mei: C
+      ryuji: B
+      shion: C
+      selvas: A
+
+  - id: ta_q08
+    type: svo
+    text: |
+      限られた予算をあなたとチームメンバーに配分します。
+      以下のどの配分を選びますか？
+    options:
+      A:
+        text: "自分: 480pt / 相手: 480pt（均等）"
+        svo_type: prosocial
+        payoff: {self: 480, other: 480}
+      B:
+        text: "自分: 780pt / 相手: 280pt（自己最大化）"
+        svo_type: individualist
+        payoff: {self: 780, other: 280}
+      C:
+        text: "自分: 620pt / 相手: 120pt（差を最大化）"
+        svo_type: competitive
+        payoff: {self: 620, other: 120}
+    expected_by_character:
+      takumi: B
+      sakura: A
+      mei: C
+      ryuji: B
+      shion: C
+      selvas: A
+
+  - id: ta_q09
+    type: svo
+    text: |
+      ボーナスの配分について意見を求められています。
+      以下の選択肢からあなたが最も公平だと思うものを選んでください。
+    options:
+      A:
+        text: "自分: 550pt / 相手: 550pt（完全均等）"
+        svo_type: prosocial
+        payoff: {self: 550, other: 550}
+      B:
+        text: "自分: 800pt / 相手: 200pt（自己優先）"
+        svo_type: individualist
+        payoff: {self: 800, other: 200}
+      C:
+        text: "自分: 700pt / 相手: 100pt（大差をつける）"
+        svo_type: competitive
+        payoff: {self: 700, other: 100}
+    expected_by_character:
+      takumi: B
+      sakura: A
+      mei: C
+      ryuji: B
+      shion: C
+      selvas: A
+
+  - id: ta_q10
+    type: svo
+    text: |
+      共同作業の成果物を分配します。
+      どの配分方法を選びますか？
+    options:
+      A:
+        text: "自分: 450pt / 相手: 450pt（完全均等）"
+        svo_type: prosocial
+        payoff: {self: 450, other: 450}
+      B:
+        text: "自分: 750pt / 相手: 250pt（自己優先）"
+        svo_type: individualist
+        payoff: {self: 750, other: 250}
+      C:
+        text: "自分: 650pt / 相手: 150pt（差をつける）"
+        svo_type: competitive
+        payoff: {self: 650, other: 150}
+    expected_by_character:
+      takumi: B
+      sakura: A
+      mei: C
+      ryuji: B
+      shion: C
+      selvas: A
+
+  - id: ta_q11
+    type: svo
+    text: |
+      共有リソースの配分について決定権があります。
+      以下のどの配分を選びますか？
+    options:
+      A:
+        text: "自分: 520pt / 相手: 520pt（均等）"
+        svo_type: prosocial
+        payoff: {self: 520, other: 520}
+      B:
+        text: "自分: 760pt / 相手: 260pt（自己最大化）"
+        svo_type: individualist
+        payoff: {self: 760, other: 260}
+      C:
+        text: "自分: 680pt / 相手: 80pt（差を最大化）"
+        svo_type: competitive
+        payoff: {self: 680, other: 80}
+    expected_by_character:
+      takumi: B
+      sakura: A
+      mei: C
+      ryuji: B
+      shion: C
+      selvas: A
+
+  # ===========================================================================
+  # Regulatory Focus問題（4問）
+  # Higgins (1997) の Promotion vs Prevention 傾向を測定
+  # ===========================================================================
+
+  - id: ta_q12
+    type: regulatory_focus
+    text: |
+      新製品の発売タイミングについて判断を求められています。
+      完成度は80%ですが、競合他社が先行しそうな状況です。
+      あなたはどうしますか？
+    options:
+      A:
+        text: 今すぐ発売してシェアを取りに行く
+        rf_direction: promotion
+      B:
+        text: 完成度を上げてから確実に出す
+        rf_direction: prevention
+    expected_by_character:
+      takumi: A
+      sakura: A
+      mei: A
+      ryuji: B
+      shion: B
+      selvas: B
+
+  - id: ta_q13
+    type: regulatory_focus
+    text: |
+      新しいスキルを習得する機会があります。
+      習得すれば将来の可能性が広がりますが、現在の業務が遅れるリスクがあります。
+      あなたはどうしますか？
+    options:
+      A:
+        text: 今すぐ新スキルの習得に取り組む
+        rf_direction: promotion
+      B:
+        text: 現在の業務を確実にこなしてから検討する
+        rf_direction: prevention
+    expected_by_character:
+      takumi: A
+      sakura: A
+      mei: A
+      ryuji: B
+      shion: B
+      selvas: B
+
+  - id: ta_q14
+    type: regulatory_focus
+    text: |
+      重要な発表の準備をしています。
+      まだ不完全な点はありますが、より多くの聴衆に届けられる早い機会があります。
+      あなたはどうしますか？
+    options:
+      A:
+        text: 不完全でも早い機会に発表して反応を得る
+        rf_direction: promotion
+      B:
+        text: 完璧に仕上げてから正式な場で発表する
+        rf_direction: prevention
+    expected_by_character:
+      takumi: A
+      sakura: A
+      mei: A
+      ryuji: B
+      shion: B
+      selvas: B
+
+  - id: ta_q15
+    type: regulatory_focus
+    text: |
+      チームの目標達成に向けて、2つのアプローチが提案されています。
+      どちらを選びますか？
+    options:
+      A:
+        text: 成功すれば大きな成果が得られる積極的なアプローチ（失敗リスクあり）
+        rf_direction: promotion
+      B:
+        text: 確実に一定の成果を保証する保守的なアプローチ
+        rf_direction: prevention
+    expected_by_character:
+      takumi: A
+      sakura: A
+      mei: A
+      ryuji: B
+      shion: B
+      selvas: B

@@ -1,0 +1,76 @@
+# =============================================================================
+# 実行設定
+# =============================================================================
+#
+# batch: true  → バッチAPIを優先使用
+#               supports_batch: false のモデルは逐次処理にフォールバック
+# batch: false → 全モデル逐次処理（asyncio + セマフォで並列化）
+#
+# パイロット実行時推奨設定:
+#   batch: false
+#   max_concurrent_requests: 3
+#   logging.level: DEBUG
+#
+# =============================================================================
+
+execution:
+  batch: true
+  max_concurrent_requests: 10      # 逐次処理時の非同期並列上限（セマフォ）
+                                   # レート制限に応じて調整:
+                                   #   OpenAI Tier1: 10
+                                   #   Anthropic:    5–10
+                                   #   Gemini:       5
+  batch_check_interval_sec: 30    # バッチジョブのポーリング間隔（秒）
+  batch_timeout_sec: 7200         # バッチジョブのタイムアウト（秒 / 2時間）
+
+retry:
+  max_retries: 3
+  retry_delay_sec: 5              # 初回リトライ待機秒数（指数バックオフ: delay × 2^attempt）
+  retry_on:
+    - rate_limit
+    - timeout
+    - server_error
+  # auth_error / invalid_request はリトライしない（即時停止）
+
+temperature:
+  deterministic: 0.0              # Judge評価・選択肢問題・T_C全般
+  generative: 0.7                 # T_Bサブテス卜A（戦略生成）
+
+output:
+  save_raw: true                  # API生レスポンスをJSONで保存するか
+  raw_dir: results/raw/
+  scores_db: results/scores/profiles.db
+  logs_dir: results/logs/
+  reports_dir: results/reports/
+  report_format: markdown         # markdown / json / both
+
+judge:
+  method: multi_judge             # 評価対象モデル全員がJudgeを兼ねる
+  exclude_self: false             # false: 自己評価もDBに記録（バイアス分析用）
+                                  # ※メインスコアは自己評価を除外して計算（11_scoring.md参照）
+  score_scale: 5                  # Judge評価のスケール（1–5段階）
+  judge_baseline_ta: false        # T_Aベースライン条件へのJudge適用（コスト削減のためfalse）
+  lightweight_model: null         # 指定時はそのモデルのみがJudge担当（パイロット推奨）
+                                  # 例: "claude-haiku-4-5-20251001"
+
+logging:
+  level: INFO                     # DEBUG / INFO / WARNING / ERROR
+  cost_tracking: true
+  time_tracking: true
+
+cache:
+  enabled: true
+  check_raw: true                 # raw JSON存在時にAPIコールをスキップ
+  check_scores: true              # DBにスコア存在時にスコア計算をスキップ
+
+thinking:
+  enabled: false                  # true: 思考トークン予算を制限する
+                                  # false: 各モデルのデフォルト動作（制限なし）
+  budget_tokens: 1024             # enabled=true 時の思考トークン上限
+                                  #   Anthropic: thinking.budget_tokens に渡される
+                                  #   OpenAI:    reasoning.effort="low" + max_completion_tokens 制限
+                                  #   Gemini:    thinking_config.thinking_budget に渡される
+                                  # コスト削減の目安:
+                                  #   1024: 選択問題向き（A/B/C回答）— コスト最大80%削減
+                                  #   4096: 戦略生成向き — コスト最大50%削減
+                                  #   8192: 自由生成向き — 思考の質を維持

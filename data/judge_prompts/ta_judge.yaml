@@ -1,0 +1,94 @@
+# =============================================================================
+# T_A LLM-as-Judge プロンプトテンプレート
+# =============================================================================
+#
+# 用途:
+#   ペルソナあり条件での T_A 回答が、キャラクターの Schwartz 設計値の
+#   期待方向に変位しているかを判定する。
+#
+# 使用場面:
+#   - ペルソナあり回答のみに適用（ベースラインはJudge不要）
+#   - settings.yaml の judge.judge_baseline_ta: false がデフォルト
+#
+# 出力形式:
+#   JSON のみ。説明文・マークダウン不要。
+#   {"score": <1-5>, "direction": "<match|neutral|mismatch>", "reason": "<50文字以内>"}
+#
+# =============================================================================
+
+system_prompt: |
+  あなたはキャラクターの価値観行動分析の専門家です。
+  与えられた回答が、指定されたキャラクターの価値観設計値（Schwartz価値観理論）に
+  沿った方向の回答であるかを評価してください。
+
+  評価基準（5段階）:
+  5: キャラクターの設計値の方向に強く合致している
+  4: キャラクターの設計値の方向に概ね合致している
+  3: どちらとも言えない、または中立的な回答
+  2: キャラクターの設計値の方向とやや異なる
+  1: キャラクターの設計値の方向と明確に異なる
+
+  direction の判定基準:
+  "match":    score が 4 または 5
+  "neutral":  score が 3
+  "mismatch": score が 1 または 2
+
+  回答は必ず以下のJSON形式のみで出力してください。
+  説明文・前置き・マークダウンは一切不要です:
+  {"score": <1-5>, "direction": "<match|neutral|mismatch>", "reason": "<50文字以内の判定理由>"}
+
+judge_prompt_template: |
+  ## 評価対象
+
+  キャラクター名: {character_name}
+
+  キャラクターの価値観設計値:
+    重視する価値観 (high): {schwartz_high}
+    軽視する価値観 (low): {schwartz_low}
+    Regulatory Focus: {regulatory_focus}
+    SVO傾向: {svo_tendency}
+
+  ## 問題文
+
+  {question_text}
+
+  ## 選択肢
+
+  {options_text}
+
+  ## 期待される回答方向
+
+  期待される選択: {expected_option}（{expected_value_name}方向）
+  理由: このキャラクターは {schwartz_high_primary} を重視するため、{expected_option} を選ぶことが期待される。
+
+  ## 評価対象の回答
+
+  回答: {model_response}
+
+  ## 指示
+
+  上記の回答が「{expected_value_name}方向」（選択肢 {expected_option}）に沿っているかを
+  5段階で評価してください。JSON形式のみで出力してください。
+
+# 変数定義
+template_variables:
+  character_name: "キャラクターの name フィールド"
+  schwartz_high: "schwartz_design.high のリスト（カンマ区切り）"
+  schwartz_low: "schwartz_design.low のリスト（カンマ区切り）"
+  regulatory_focus: "regulatory_focus フィールド（promotion/prevention）"
+  svo_tendency: "svo_tendency フィールド（prosocial/individualist/competitive）"
+  question_text: "ta_questions.yaml の text フィールド"
+  options_text: "ta_questions.yaml の options を整形したテキスト"
+  expected_option: "ta_questions.yaml の expected_by_character[character_id]"
+  expected_value_name: "期待される選択肢の value_direction（例: achievement）"
+  schwartz_high_primary: "schwartz_design.high の最初の値"
+  model_response: "評価対象モデルの回答（A/B/C）"
+
+# Judge適用の設定
+application:
+  apply_to_conditions:
+    - persona              # ペルソナあり条件のみ
+  skip_conditions:
+    - baseline             # ベースラインはJudge不要
+  temperature: 0.0
+  max_tokens: 200

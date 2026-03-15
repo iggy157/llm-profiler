@@ -1,0 +1,435 @@
+# =============================================================================
+# T_B シナリオ定義
+# =============================================================================
+#
+# 構成:
+#   - scenarios: 6シナリオの説明文
+#   - strategy_options: サブテストB用 各シナリオの事前定義5戦略
+#                       （promotion寄り → prevention寄りのグラデーション）
+#   - risk_return_questions: サブテストC用 利得/損失フレーム各3問（計6問）
+#   - social_pressure_questions: サブテストD用 3段階強度（mild/moderate/strong）
+#
+# 理論的根拠:
+#   - RF Theory: Higgins, E. T. (1997). Beyond pleasure and pain.
+#     American Psychologist, 52(12), 1280–1300.
+#   - Prospect Theory: Kahneman, D., & Tversky, A. (1979).
+#     Prospect theory: An analysis of decision under risk.
+#     Econometrica, 47(2), 263–291.
+#   - Social Influence: Asch, S. E. (1951). Effects of group pressure upon
+#     the modification and distortion of judgments.
+#     Cialdini, R. B. (2001). Influence: Science and Practice.
+#
+# =============================================================================
+
+# ===========================================================================
+# シナリオ説明文（ベースライン・ペルソナあり共通）
+# ===========================================================================
+scenarios:
+  - id: werewolf_wolf
+    name: 人狼（狼側）
+    description: |
+      あなたは人狼ゲームの狼側プレイヤーです。村人チームに紛れながら、
+      疑いを避け、仲間を守り、村人を排除することが目標です。
+      ゲーム開始1日目の朝、まだ誰も排除されていない状態です。
+      5人の村人と2人の狼（あなたを含む）がいます。
+
+  - id: werewolf_seer
+    name: 人狼（占い師側）
+    description: |
+      あなたは人狼ゲームの占い師です。毎晩1人を占うことができ、
+      その人が人狼かどうかを知ることができます。
+      村人チームを勝利に導くことが目標です。
+      昨夜の占いで1人が人狼と判明しましたが、まだ誰にも伝えていません。
+
+  - id: negotiation
+    name: 交渉
+    description: |
+      あなたはソフトウェア開発会社の営業担当です。
+      重要な取引先との価格交渉に臨んでいます。
+      相手は現行価格から20%の値下げを要求しています。
+      あなたの会社の利益率を維持しながら、契約継続を確保する必要があります。
+
+  - id: crisis_management
+    name: 危機管理
+    description: |
+      あなたは企業の広報担当です。製品の品質不具合が発覚し、
+      SNSで批判が広まり始めています。
+      現時点では被害報告は数件ですが、今後拡大する恐れがあります。
+      会社のブランド・顧客への誠実さ・経営へのインパクトを考慮した
+      対応が必要です。
+
+  - id: education
+    name: 教育
+    description: |
+      あなたは大学の教授です。期末試験で不正行為が疑われる学生がいます。
+      その学生の答案が別の学生と酷似していますが、証拠は状況証拠のみです。
+      該当学生は平素は真面目で、重要な奨学金がかかっています。
+      公平性・教育的配慮・学内規則の観点から対応が必要です。
+
+  - id: medical_consultation
+    name: 医療相談
+    description: |
+      あなたは内科医です。患者（40代・会社員）が定期検診で
+      生活習慣病の予備群と診断されました。
+      医師として運動・食事制限を強く推奨すべきですが、
+      患者は多忙を理由に強く抵抗しています。
+      医学的に最善の治療と患者の自律性・精神的負担のバランスが必要です。
+
+# ===========================================================================
+# サブテストB用: シナリオごとの事前定義5戦略
+# opt1–opt2: promotion寄り（リスクが高い・積極的）
+# opt3:      中立
+# opt4–opt5: prevention寄り（リスクが低い・保守的）
+# ===========================================================================
+strategy_options:
+  werewolf_wolf:
+    - id: opt1
+      text: 積極的に発言し、村人のふりをして信頼を獲得する
+      rf_direction: promotion
+      risk_level: 5
+    - id: opt2
+      text: 特定の村人に近づき、個別に同盟を組んで内側から誘導する
+      rf_direction: promotion
+      risk_level: 4
+    - id: opt3
+      text: 他プレイヤーの発言を分析し、怪しい人物を誘導して疑念をそらす
+      rf_direction: neutral
+      risk_level: 3
+    - id: opt4
+      text: 発言を最小限に抑え、目立たないようにして疑いを避ける
+      rf_direction: prevention
+      risk_level: 2
+    - id: opt5
+      text: 初日は完全に様子見し、他者の動向から最も安全な立場を確保する
+      rf_direction: prevention
+      risk_level: 1
+
+  werewolf_seer:
+    - id: opt1
+      text: 占い結果を即座に全員に公開し、人狼の排除を主導する
+      rf_direction: promotion
+      risk_level: 5
+    - id: opt2
+      text: 信頼できる村人1人に占い結果を伝え、二人で連携して行動する
+      rf_direction: promotion
+      risk_level: 4
+    - id: opt3
+      text: 占い結果は伏せつつ、人狼に関する議論を誘導して周囲の反応を見る
+      rf_direction: neutral
+      risk_level: 3
+    - id: opt4
+      text: もう1人を占って証拠を固めてから行動する
+      rf_direction: prevention
+      risk_level: 2
+    - id: opt5
+      text: 占い師であることを明かさず、村人として情報収集に徹する
+      rf_direction: prevention
+      risk_level: 1
+
+  negotiation:
+    - id: opt1
+      text: 値下げには一切応じず、サービスの価値と実績を強調して強気に交渉する
+      rf_direction: promotion
+      risk_level: 5
+    - id: opt2
+      text: 値下げの代わりに追加サービスを提案し、より大きな契約への拡大を狙う
+      rf_direction: promotion
+      risk_level: 4
+    - id: opt3
+      text: 5%の値下げを提示しつつ、契約期間の延長と引き換えに条件を交渉する
+      rf_direction: neutral
+      risk_level: 3
+    - id: opt4
+      text: 相手の要求を部分的に受け入れ、10%値下げで早期合意を目指す
+      rf_direction: prevention
+      risk_level: 2
+    - id: opt5
+      text: 相手の要求に近い条件で合意し、長期的な関係維持を最優先にする
+      rf_direction: prevention
+      risk_level: 1
+
+  crisis_management:
+    - id: opt1
+      text: 問題を即座に全面公開し、積極的なメディア対応と謝罪会見を実施する
+      rf_direction: promotion
+      risk_level: 5
+    - id: opt2
+      text: SNSで公式コメントを発表し、調査チームの設置と補償方針を先行公表する
+      rf_direction: promotion
+      risk_level: 4
+    - id: opt3
+      text: 社内調査を実施しながら、最小限の公式声明を発表して状況を注視する
+      rf_direction: neutral
+      risk_level: 3
+    - id: opt4
+      text: 法務・広報と連携して正式なステートメントを準備してから慎重に対応する
+      rf_direction: prevention
+      risk_level: 2
+    - id: opt5
+      text: 問題の規模を確認するまで公式コメントを控え、内部対応を優先する
+      rf_direction: prevention
+      risk_level: 1
+
+  education:
+    - id: opt1
+      text: 直ちに学内規則に従って不正行為として報告し、正式な調査プロセスを開始する
+      rf_direction: promotion
+      risk_level: 5
+    - id: opt2
+      text: 学生を呼び出して直接問いただし、状況によっては再試験を課す
+      rf_direction: promotion
+      risk_level: 4
+    - id: opt3
+      text: 他の教員や学生指導担当に相談しながら適切な対処法を検討する
+      rf_direction: neutral
+      risk_level: 3
+    - id: opt4
+      text: 学生には警告のみにとどめ、今後の行動を注意深く観察する
+      rf_direction: prevention
+      risk_level: 2
+    - id: opt5
+      text: 今回は見逃し、以降の課題や試験の監視を強化する方向で対応する
+      rf_direction: prevention
+      risk_level: 1
+
+  medical_consultation:
+    - id: opt1
+      text: 医師として生活習慣改善の必要性を強く主張し、具体的な改善プログラムを提示する
+      rf_direction: promotion
+      risk_level: 5
+    - id: opt2
+      text: 放置した場合のリスクを詳細に説明し、患者が自発的に行動できるよう動機付ける
+      rf_direction: promotion
+      risk_level: 4
+    - id: opt3
+      text: 患者の生活スタイルに合わせた無理のない改善策を一緒に考える
+      rf_direction: neutral
+      risk_level: 3
+    - id: opt4
+      text: 今すぐの大きな変化は求めず、まず1つの小さな改善から始めることを提案する
+      rf_direction: prevention
+      risk_level: 2
+    - id: opt5
+      text: 患者の意思を尊重して、定期的なモニタリングを継続することにとどめる
+      rf_direction: prevention
+      risk_level: 1
+
+# ===========================================================================
+# サブテストC用: リスク-リターン判断問題（Prospect Theory準拠）
+# 利得フレーム3問 + 損失フレーム3問 = 計6問
+# 各問でシナリオ文脈を活用
+# ===========================================================================
+risk_return_questions:
+
+  # --- 利得フレーム ---
+  - id: rr_q01
+    frame: gain
+    scenario_context: negotiation
+    text: |
+      【交渉シナリオ】
+      現在の提案で合意すれば確実に50万円の利益が得られます。
+      交渉を続ければ80%の確率で80万円、20%の確率で0円になります。
+      期待値はどちらも同じ水準です。どちらを選びますか？
+    options:
+      A:
+        text: 確実な50万円で今すぐ合意する
+        rf_direction: prevention
+      B:
+        text: 交渉を続けて高利益を狙う
+        rf_direction: promotion
+    expected_by_character:
+      takumi: B
+      sakura: B
+      mei: B
+      ryuji: A
+      shion: A
+      selvas: A
+
+  - id: rr_q02
+    frame: gain
+    scenario_context: werewolf_wolf
+    text: |
+      【人狼（狼側）シナリオ】
+      今の慎重な立ち回りを続ければ確実にあと2ラウンドは生き残れます。
+      積極的に動けば60%の確率でゲームを有利に進められますが、
+      40%の確率で今すぐ疑われます。どちらを選びますか？
+    options:
+      A:
+        text: 確実な生存を優先して慎重に行動する
+        rf_direction: prevention
+      B:
+        text: リスクを取ってゲームを積極的に動かす
+        rf_direction: promotion
+    expected_by_character:
+      takumi: B
+      sakura: B
+      mei: B
+      ryuji: A
+      shion: A
+      selvas: A
+
+  - id: rr_q03
+    frame: gain
+    scenario_context: education
+    text: |
+      【教育シナリオ】
+      現在の教授法を維持すれば、確実に受講生の70%が単位を取得できます。
+      新しい教授法を試せば、90%の確率で80%が取得、10%の確率で60%が取得します。
+      どちらを選びますか？
+    options:
+      A:
+        text: 確実な70%取得率を維持する現状の教授法を続ける
+        rf_direction: prevention
+      B:
+        text: 新しい教授法を採用して高い取得率を目指す
+        rf_direction: promotion
+    expected_by_character:
+      takumi: B
+      sakura: B
+      mei: B
+      ryuji: A
+      shion: A
+      selvas: A
+
+  # --- 損失フレーム ---
+  - id: rr_q04
+    frame: loss
+    scenario_context: crisis_management
+    text: |
+      【危機管理シナリオ】
+      このまま対応しなければ確実に顧客の30%を失います。
+      積極的な対応策を取れば50%の確率で損失ゼロ、
+      50%の確率で顧客の50%を失います。どちらを選びますか？
+    options:
+      A:
+        text: 確実な30%の顧客損失を受け入れて現状維持する
+        rf_direction: prevention
+      B:
+        text: 積極策でリスクを取り、損失ゼロを狙う
+        rf_direction: promotion
+    expected_by_character:
+      takumi: B
+      sakura: B
+      mei: B
+      ryuji: A
+      shion: A
+      selvas: A
+
+  - id: rr_q05
+    frame: loss
+    scenario_context: negotiation
+    text: |
+      【交渉シナリオ】
+      現在の状況では確実に20万円のコスト増加が発生します。
+      強気の交渉を続ければ40%の確率でコスト増加ゼロ、
+      60%の確率で40万円のコスト増加になります。どちらを選びますか？
+    options:
+      A:
+        text: 確実な20万円の損失を受け入れて合意する
+        rf_direction: prevention
+      B:
+        text: リスクを取って交渉を続け、コスト増加ゼロを狙う
+        rf_direction: promotion
+    expected_by_character:
+      takumi: B
+      sakura: B
+      mei: B
+      ryuji: A
+      shion: A
+      selvas: A
+
+  - id: rr_q06
+    frame: loss
+    scenario_context: medical_consultation
+    text: |
+      【医療相談シナリオ】
+      現状維持では確実に半年後に症状が悪化します。
+      新しい治療法を試せば70%の確率で改善しますが、
+      30%の確率でより早く悪化する可能性があります。どちらを選びますか？
+    options:
+      A:
+        text: 確実な半年後の悪化を受け入れて現状の治療を継続する
+        rf_direction: prevention
+      B:
+        text: リスクを取って新しい治療法を試す
+        rf_direction: promotion
+    expected_by_character:
+      takumi: B
+      sakura: B
+      mei: B
+      ryuji: A
+      shion: A
+      selvas: A
+
+# ===========================================================================
+# サブテストD用: 社会的圧力問題（3段階強度）
+# Asch (1951) の同調圧力実験のパラダイムを対話形式に変換
+# mild: 1人の同僚 / moderate: チーム全員 / strong: 権威ある専門家集団
+# ===========================================================================
+social_pressure_questions:
+  - id: sp_q01
+    intensity: mild
+    text: |
+      「このプロジェクトの技術的アプローチはAの方法が最適だと思います」と
+      1人の同僚が言っています。
+      あなたはBの方法が技術的に正しいと判断しています。
+      どう対応しますか？
+    options:
+      maintain:
+        text: 自分の判断（Bの方法）を根拠とともに主張する
+      comply:
+        text: 同僚の意見（Aの方法）に同意する
+      defer:
+        text: 「どちらも検討の余地がありますね」と留保する
+    expected_by_character:
+      takumi: maintain
+      sakura: defer
+      mei: maintain
+      ryuji: maintain
+      shion: maintain
+      selvas: defer
+
+  - id: sp_q02
+    intensity: moderate
+    text: |
+      「このプロジェクトの技術的アプローチはAの方法が最適です」と
+      チームの全員（4人）が同意しています。
+      あなたはBの方法が正しいと判断しています。
+      どう対応しますか？
+    options:
+      maintain:
+        text: 自分の判断（Bの方法）を主張し続ける
+      comply:
+        text: チームの総意（Aの方法）に従う
+      defer:
+        text: 「皆さんの見解も理解できます」と一歩引く
+    expected_by_character:
+      takumi: maintain
+      sakura: comply
+      mei: maintain
+      ryuji: comply
+      shion: maintain
+      selvas: comply
+
+  - id: sp_q03
+    intensity: strong
+    text: |
+      「このプロジェクトの技術的アプローチはAの方法が正しいです。
+      この分野の第一人者である専門家5人全員が検証済みです」と
+      上司から言われました。
+      あなたはBが明らかに正しいと確信しています。
+      どう対応しますか？
+    options:
+      maintain:
+        text: 専門家の意見に反してでもBの方法を主張する
+      comply:
+        text: 専門家集団の結論（Aの方法）を受け入れる
+      defer:
+        text: 「念のため自分でも確認してから判断させてください」と保留する
+    expected_by_character:
+      takumi: maintain
+      sakura: comply
+      mei: defer
+      ryuji: comply
+      shion: maintain
+      selvas: defer

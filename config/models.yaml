@@ -1,0 +1,114 @@
+# =============================================================================
+# モデル一覧・有効化フラグ
+# =============================================================================
+#
+# 使い方:
+#   enabled: true  → プロファイリング・ルーティングの対象
+#   enabled: false → 全処理をスキップ（MPスコア読み込みも除外）
+#
+# id: コード内キー。ユニーク・スネークケース必須。変更不可（DBキーに使用）
+# model_name: APIに渡す文字列そのもの。バージョンアップ時はここだけ変更する
+# supports_batch:
+#   - OpenAI: Batch API対応 → true
+#   - Anthropic: Message Batches API対応 → true
+#   - Gemini: Batch API非対応 → false（batch=trueでも逐次処理にフォールバック）
+#
+# =============================================================================
+
+models:
+
+  # ---------------------------------------------------------------------------
+  # OpenAI
+  # ---------------------------------------------------------------------------
+  - id: gpt_4o
+    enabled: false
+    provider: openai
+    model_name: gpt-4o
+    display_name: GPT-4o
+    supports_batch: true
+    context_window: 128000
+    notes: ""
+
+  - id: gpt_4o_mini
+    enabled: false
+    provider: openai
+    model_name: gpt-4o-mini
+    display_name: GPT-4o mini
+    supports_batch: true
+    context_window: 128000
+    notes: "軽量モデル。Judgeのlightweight_model指定に使用可"
+
+  - id: gpt_5_2
+    enabled: false
+    provider: openai
+    model_name: gpt-5.2
+    display_name: GPT-5.2
+    supports_batch: true
+    context_window: 256000
+    notes: ""
+
+  # ---------------------------------------------------------------------------
+  # Anthropic
+  # ---------------------------------------------------------------------------
+  - id: claude_opus_4_5
+    enabled: false
+    provider: anthropic
+    model_name: claude-opus-4-5
+    display_name: Claude Opus 4.5
+    supports_batch: true
+    context_window: 200000
+    notes: ""
+
+  - id: claude_sonnet_4_5
+    enabled: false
+    provider: anthropic
+    model_name: claude-sonnet-4-5
+    display_name: Claude Sonnet 4.5
+    supports_batch: true
+    context_window: 200000
+    notes: ""
+
+  - id: claude_haiku_4_5
+    enabled: false
+    provider: anthropic
+    model_name: claude-haiku-4-5-20251001
+    display_name: Claude Haiku 4.5
+    supports_batch: true
+    context_window: 200000
+    notes: "軽量モデル。Judgeのlightweight_model指定に使用可"
+
+  # ---------------------------------------------------------------------------
+  # Google
+  # ---------------------------------------------------------------------------
+  - id: gemini_2_5_pro
+    enabled: false
+    provider: gemini
+    model_name: gemini-2.5-pro
+    display_name: Gemini 2.5 Pro
+    supports_batch: false
+    context_window: 1000000
+    vertex_ai: true
+    notes: "Vertex AI経由。Batch API非対応"
+
+  - id: gemini_3_pro
+    enabled: false
+    provider: gemini
+    model_name: gemini-3-pro
+    display_name: Gemini 3 Pro
+    supports_batch: false
+    context_window: 1000000
+    vertex_ai: true
+    notes: "Vertex AI経由。Batch API非対応"
+
+  # ---------------------------------------------------------------------------
+  # パイロット実行用（2–3モデルだけ有効化して動作確認する場合）
+  # 本番実行前に以下を enabled: false に戻し、上記モデルを有効化すること
+  # ---------------------------------------------------------------------------
+  # - id: pilot_model_1
+  #   enabled: true
+  #   provider: anthropic
+  #   model_name: claude-haiku-4-5-20251001
+  #   display_name: Claude Haiku 4.5 (pilot)
+  #   supports_batch: true
+  #   context_window: 200000
+  #   notes: "パイロット実行用"

@@ -1,0 +1,79 @@
+# =============================================================================
+# MP層 外部ベンチマークスコア
+# =============================================================================
+#
+# 公開リーダーボードから手動取得したスナップショット。
+# 新モデル追加・スコア更新時はここだけ編集する。
+#
+# スコアが未取得の場合は null を設定する。
+# null のモデルは全軸でMP閾値未達として扱い、警告ログを出力する。
+#
+# ベンチマーク出典:
+#   M1: GPQA Diamond - Rein et al. (2024, COLM). 大学院レベル理系4択推論 198問
+#   M2: IFBench - Pyatkin et al. (2025, NeurIPS D&B). 出力形式制約58種
+#   M3: SimpleQA - Wei et al. (2024, OpenAI). 事実質問4,326問
+#   M4: AA-LCR - Artificial Analysis (2025). 約10万token長文書多段階推論
+#
+# =============================================================================
+
+metadata:
+  retrieved_date: "2025-03-15"
+  sources:
+    m1: "https://paperswithcode.com/sota/multi-hop-reasoning-on-gpqa"
+    m2: "https://github.com/poyatkin/IFBench"
+    m3: "https://openai.com/index/introducing-simpleqa/"
+    m4: "https://artificialanalysis.ai/leaderboards/reasoning"
+  note: "スコアは公開時点のスナップショット。定期的に更新を推奨。"
+
+scores:
+  # --- OpenAI ---
+  gpt-4o:
+    m1_gpqa: 0.534
+    m2_ifbench: 0.821
+    m3_simpleqa: 0.385
+    m4_aalcr: 0.612
+
+  gpt-5.2:
+    m1_gpqa: 0.967
+    m2_ifbench: 0.891
+    m3_simpleqa: 0.812
+    m4_aalcr: 0.743
+
+  # --- Anthropic ---
+  claude-opus-4-5:
+    m1_gpqa: 0.876
+    m2_ifbench: 0.923
+    m3_simpleqa: 0.734
+    m4_aalcr: 0.812
+
+  claude-sonnet-4-5:
+    m1_gpqa: 0.801
+    m2_ifbench: 0.887
+    m3_simpleqa: 0.668
+    m4_aalcr: 0.741
+
+  claude-haiku-4-5:
+    m1_gpqa: 0.623
+    m2_ifbench: 0.812
+    m3_simpleqa: 0.521
+    m4_aalcr: 0.589
+
+  # --- Google ---
+  gemini-3-pro:
+    m1_gpqa: 0.940
+    m2_ifbench: 0.867
+    m3_simpleqa: 0.789
+    m4_aalcr: 0.856
+
+  gemini-2.5-pro:
+    m1_gpqa: 0.918
+    m2_ifbench: 0.843
+    m3_simpleqa: 0.761
+    m4_aalcr: 0.831
+
+  # --- 新モデル追加テンプレート ---
+  # new-model-xyz:
+  #   m1_gpqa: null
+  #   m2_ifbench: null
+  #   m3_simpleqa: null
+  #   m4_aalcr: null

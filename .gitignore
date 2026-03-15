@@ -1,0 +1,53 @@
+# API keys / credentials
+config/.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Results (large / run-specific)
+results/raw/
+results/scores/
+results/logs/
+results/reports/
+
+# Implementation spec docs (Claude Code 向け実装指示書 — 実装完了済み)
+# settings_reference.md と cost_estimate.md は利用者向けなので残す
+docs/00_overview.md
+docs/01_config.md
+docs/02_data_schema.md
+docs/03_api_client.md
+docs/04_batch_engine.md
+docs/05_mp_layer.md
+docs/06_tp_ta.md
+docs/07_tp_tb.md
+docs/08_tp_tc.md
+docs/09_judge.md
+docs/10_runner.md
+docs/11_scoring.md
+docs/12_routing_report.md
+docs/13_cost_time_analysis.md
+docs/14_domain_init.md
+docs/15_db_utils.md

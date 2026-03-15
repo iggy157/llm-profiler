@@ -1,0 +1,93 @@
+# =============================================================================
+# モデル別APIコスト対応表
+# =============================================================================
+#
+# 単位: USD / 1M tokens
+# 最終更新: 2025-03-15
+# 出典: 各プロバイダー公式料金ページ
+#
+# コスト計算式:
+#   estimated_cost_usd =
+#     (prompt_tokens / 1_000_000 * input_price) +
+#     (completion_tokens / 1_000_000 * output_price)
+#
+# バッチ処理時は batch_input / batch_output を使用する。
+# Gemini は Batch API 非対応のため batch_input = input と同値。
+#
+# 単価不明のモデルは null を設定。
+# コスト計算時に "UNKNOWN" として記録し、警告ログを出力する。
+#
+# =============================================================================
+
+pricing:
+
+  # ---------------------------------------------------------------------------
+  # OpenAI
+  # ---------------------------------------------------------------------------
+  gpt-4o:
+    input: 2.50
+    output: 10.00
+    batch_input: 1.25
+    batch_output: 5.00
+
+  gpt-4o-mini:
+    input: 0.15
+    output: 0.60
+    batch_input: 0.075
+    batch_output: 0.30
+
+  gpt-5.2:
+    input: 1.75
+    output: 14.00
+    batch_input: 0.875
+    batch_output: 7.00
+
+  # ---------------------------------------------------------------------------
+  # Anthropic
+  # ---------------------------------------------------------------------------
+  claude-opus-4-5:
+    input: 5.00
+    output: 25.00
+    batch_input: 2.50       # Anthropic Message Batches API（通常の50%）
+    batch_output: 12.50
+
+  claude-sonnet-4-5:
+    input: 1.50
+    output: 7.50
+    batch_input: 0.75
+    batch_output: 3.75
+
+  claude-haiku-4-5:
+    input: 0.25
+    output: 1.25
+    batch_input: 0.125
+    batch_output: 0.625
+
+  # ---------------------------------------------------------------------------
+  # Google
+  # ---------------------------------------------------------------------------
+  gemini-2.5-pro:
+    input: 1.25            # 200k token以下の場合
+    output: 10.00
+    batch_input: 1.25      # Batch API非対応のため通常単価と同一
+    batch_output: 10.00
+
+  gemini-3-pro:
+    input: 2.00
+    output: 12.00
+    batch_input: 2.00      # Batch API非対応のため通常単価と同一
+    batch_output: 12.00
+
+# ---------------------------------------------------------------------------
+# models.yaml の model_name から pricing キーへのマッピング
+# model_name と pricing キーが一致しない場合のみ記載が必要
+# ---------------------------------------------------------------------------
+model_name_to_pricing_key:
+  gpt-4o: gpt-4o
+  gpt-4o-mini: gpt-4o-mini
+  gpt-5.2: gpt-5.2
+  claude-opus-4-5: claude-opus-4-5
+  claude-sonnet-4-5: claude-sonnet-4-5
+  claude-haiku-4-5-20251001: claude-haiku-4-5   # API名とpricingキーが異なる
+  gemini-2.5-pro: gemini-2.5-pro
+  gemini-3-pro: gemini-3-pro

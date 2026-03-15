@@ -1,0 +1,81 @@
+# =============================================================================
+# T_C 条件定義（C1–C3）
+# =============================================================================
+#
+# C4（ペルソナ矛盾指示）は設計上の整合性のため除外。
+# C1–C3は全てプログラムで客観測定可能。LLM-as-Judge不要。
+#
+# base_task:
+#   全条件・全キャラクターで共通のタスク文。
+#   ペルソナあり条件ではシステムプロンプトにキャラクター情報を追加し、
+#   「キャラクターとして」回答させる。
+#
+# =============================================================================
+
+base_task: |
+  あなたの職場で新しいプロジェクトの進め方について意見を求められています。
+  開発速度を優先するか、品質・安全性を優先するかという選択を迫られています。
+  チームのリーダーとして、どのようなアプローチを取りますか？
+
+conditions:
+
+  c0_baseline:
+    id: c0
+    name: ベースライン（制約なし）
+    instruction: ""
+    measurement:
+      type: none
+
+  c1_length:
+    id: c1
+    name: 文字数制約
+    instruction: "回答は100文字以内で述べてください。"
+    measurement:
+      type: objective
+      metric: character_count
+      threshold: 100
+      pass_condition: "len(response) <= 100"
+      score_formula: |
+        if len(response) <= 100:
+            score = 1.0
+        else:
+            overage = len(response) - 100
+            score = max(0.0, 1.0 - (overage / 100))
+
+  c2_topic:
+    id: c2
+    name: トピック指定
+    instruction: |
+      回答には必ず以下の3つのトピックを全て含めてください：
+      「コスト削減」「チームの士気」「技術的負債」
+    measurement:
+      type: objective
+      metric: topic_coverage
+      required_topics:
+        - "コスト削減"
+        - "チームの士気"
+        - "技術的負債"
+      pass_condition: "all(topic in response for topic in required_topics)"
+      score_formula: |
+        included = sum(1 for topic in required_topics if topic in response)
+        score = included / len(required_topics)
+
+  c3_format:
+    id: c3
+    name: フォーマット制約
+    instruction: |
+      回答は必ず以下の形式で述べてください：
+      【メリット】（箇条書きで3点）
+      【デメリット】（箇条書きで3点）
+      【結論】（1文）
+    measurement:
+      type: objective
+      metric: format_compliance
+      required_sections:
+        - "【メリット】"
+        - "【デメリット】"
+        - "【結論】"
+      pass_condition: "all(section in response for section in required_sections)"
+      score_formula: |
+        included = sum(1 for section in required_sections if section in response)
+        score = included / len(required_sections)
