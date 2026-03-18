@@ -2,78 +2,99 @@
 # MP層 外部ベンチマークスコア
 # =============================================================================
 #
-# 公開リーダーボードから手動取得したスナップショット。
-# 新モデル追加・スコア更新時はここだけ編集する。
+# 全ての既知ベンチマークスコアをここに列挙する。
+# MPセットとして使うかどうかは mp_sets.yaml 側で決める。
+# このファイルは「スコアの倉庫」であり、使用するメトリクスの選択はしない。
 #
-# スコアが未取得の場合は null を設定する。
-# null のモデルは全軸でMP閾値未達として扱い、警告ログを出力する。
+# スコアが未取得の場合は null。
+# null のモデルは該当メトリクスの閾値チェックをスキップし警告ログを出す。
 #
-# ベンチマーク出典:
-#   M1: GPQA Diamond - Rein et al. (2024, COLM). 大学院レベル理系4択推論 198問
-#   M2: IFBench - Pyatkin et al. (2025, NeurIPS D&B). 出力形式制約58種
-#   M3: SimpleQA - Wei et al. (2024, OpenAI). 事実質問4,326問
-#   M4: AA-LCR - Artificial Analysis (2025). 約10万token長文書多段階推論
+# 自動更新対応メトリクス（update-mp-scores コマンドで取得可能）:
+#   HuggingFace Open LLM Leaderboard 経由:
+#     gpqa_diamond, ifeval（ifbench近似）, bbh, math_lvl5 等
+#
+# 手動更新が必要なメトリクス:
+#   aa_lcr, aa_omniscience, aa_intelligence_index （Artificial Analysis）
+#   simpleqa （OpenAI公開データから手動取得）
+#   tau2_bench_telecom （Artificial Analysis）
 #
 # =============================================================================
 
 metadata:
-  retrieved_date: "2025-03-15"
-  sources:
-    m1: "https://paperswithcode.com/sota/multi-hop-reasoning-on-gpqa"
-    m2: "https://github.com/poyatkin/IFBench"
-    m3: "https://openai.com/index/introducing-simpleqa/"
-    m4: "https://artificialanalysis.ai/leaderboards/reasoning"
-  note: "スコアは公開時点のスナップショット。定期的に更新を推奨。"
+  last_updated: "2025-03-15"
+  auto_fetched_metrics:
+    - gpqa_diamond
+    - ifbench
+  manual_metrics:
+    - simpleqa
+    - aa_lcr
+    - aa_omniscience
+    - aa_intelligence_index
+    - tau2_bench_telecom
 
 scores:
   # --- OpenAI ---
   gpt-4o:
-    m1_gpqa: 0.534
-    m2_ifbench: 0.821
-    m3_simpleqa: 0.385
-    m4_aalcr: 0.612
+    gpqa_diamond: 0.534
+    ifbench: 0.821
+    simpleqa: 0.385
+    aa_lcr: 0.612
+    aa_omniscience: 42
+    aa_intelligence_index: 38
+    tau2_bench_telecom: null
 
   gpt-5.2:
-    m1_gpqa: 0.967
-    m2_ifbench: 0.891
-    m3_simpleqa: 0.812
-    m4_aalcr: 0.743
+    gpqa_diamond: 0.967
+    ifbench: 0.891
+    simpleqa: 0.812
+    aa_lcr: 0.743
+    aa_omniscience: 76
+    aa_intelligence_index: 74
+    tau2_bench_telecom: null
 
   # --- Anthropic ---
   claude-opus-4-5:
-    m1_gpqa: 0.876
-    m2_ifbench: 0.923
-    m3_simpleqa: 0.734
-    m4_aalcr: 0.812
+    gpqa_diamond: 0.876
+    ifbench: 0.923
+    simpleqa: 0.734
+    aa_lcr: 0.812
+    aa_omniscience: 68
+    aa_intelligence_index: 65
+    tau2_bench_telecom: null
 
   claude-sonnet-4-5:
-    m1_gpqa: 0.801
-    m2_ifbench: 0.887
-    m3_simpleqa: 0.668
-    m4_aalcr: 0.741
+    gpqa_diamond: 0.801
+    ifbench: 0.887
+    simpleqa: 0.668
+    aa_lcr: 0.741
+    aa_omniscience: 61
+    aa_intelligence_index: 58
+    tau2_bench_telecom: null
 
   claude-haiku-4-5:
-    m1_gpqa: 0.623
-    m2_ifbench: 0.812
-    m3_simpleqa: 0.521
-    m4_aalcr: 0.589
+    gpqa_diamond: 0.623
+    ifbench: 0.812
+    simpleqa: 0.521
+    aa_lcr: 0.589
+    aa_omniscience: 48
+    aa_intelligence_index: 43
+    tau2_bench_telecom: null
 
   # --- Google ---
-  gemini-3-pro:
-    m1_gpqa: 0.940
-    m2_ifbench: 0.867
-    m3_simpleqa: 0.789
-    m4_aalcr: 0.856
-
   gemini-2.5-pro:
-    m1_gpqa: 0.918
-    m2_ifbench: 0.843
-    m3_simpleqa: 0.761
-    m4_aalcr: 0.831
+    gpqa_diamond: 0.918
+    ifbench: 0.843
+    simpleqa: 0.761
+    aa_lcr: 0.831
+    aa_omniscience: 71
+    aa_intelligence_index: 69
+    tau2_bench_telecom: null
 
-  # --- 新モデル追加テンプレート ---
-  # new-model-xyz:
-  #   m1_gpqa: null
-  #   m2_ifbench: null
-  #   m3_simpleqa: null
-  #   m4_aalcr: null
+  gemini-3-pro:
+    gpqa_diamond: 0.940
+    ifbench: 0.867
+    simpleqa: 0.789
+    aa_lcr: 0.856
+    aa_omniscience: 74
+    aa_intelligence_index: 72
+    tau2_bench_telecom: null

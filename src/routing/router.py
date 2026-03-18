@@ -1,7 +1,8 @@
-"""ルーティング・レポート生成"""
+"""タスクベースルーティング・レポート生成"""
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -9,8 +10,13 @@ from pathlib import Path
 from statistics import mean
 from typing import Dict, List, Optional
 
-from src.scoring.scorer import Scorer, CorrelationReport, categorize_svo
-from src.utils.config_loader import AppConfig, DomainPhaseProfile
+from src.scoring.scorer import CorrelationReport, categorize_svo
+from src.utils.config_loader import (
+    AppConfig,
+    TaskConfig,
+    TaskPreferredProfile,
+    TaskWeights,
+)
 from src.utils.db import DBClient, ModelProfile
 
 logger = logging.getLogger("llm_profiler")
@@ -22,27 +28,45 @@ logger = logging.getLogger("llm_profiler")
 
 
 @dataclass
-class RankedModel:
+class ScoredModel:
     model_id: str
     model_name: str
-    matching_score: float
+    composite_score: float
+    ta_contribution: float
+    tb_contribution: float
+    tc_contribution: float
     cost_efficiency: float
     time_efficiency: float
 
 
 @dataclass
-class PhaseRoutingResult:
-    phase: str
-    recommended: RankedModel
-    all_ranked: List[RankedModel]
+class TaskRoutingResult:
+    domain: str
+    task_name: str
+    routing_mode: str  # "task"
+    recommended: ScoredModel
+    all_ranked: List[ScoredModel]
     profile_source: str
+    weights: TaskWeights
+    mp_passed_count: int
+
+
+@dataclass
+class PipelineRoutingResult:
+    domain: str
+    task_name: str
+    routing_mode: str  # "pipeline"
+    phase_recommended: Dict[str, ScoredModel]  # phase → best model
+    profile_source: str
+    weights: TaskWeights
     mp_passed_count: int
 
 
 @dataclass
 class DomainRoutingResult:
     domain: str
-    phase_results: Dict[str, PhaseRoutingResult]
+    task_results: Dict[str, TaskRoutingResult]
+    pipeline_results: Dict[str, PipelineRoutingResult]
 
 
 # ---------------------------------------------------------------------------
@@ -68,10 +92,7 @@ def _categorical_match(model_value: float, target_level: str) -> float:
 
 
 def _delta_match(tc_delta: float, target_level: str) -> float:
-    """
-    tc_delta (正値=損失大) に対して推奨レベルとの一致度を計算する。
-    target_level="low" なら tc_delta が小さいほど良い（逆マッピング）。
-    """
+    """tc_delta (正値=損失大) に対して推奨レベルとの一致度を計算する。"""
     if tc_delta is None:
         return 0.0
     inverted = max(0.0, min(1.0, 1.0 - tc_delta))
@@ -83,48 +104,64 @@ def _delta_match(tc_delta: float, target_level: str) -> float:
         return _categorical_match(inverted, "medium")
 
 
-def _compute_matching_score(
-    model: ModelProfile,
-    target: DomainPhaseProfile,
-    phase: str,
-) -> float:
-    """フェーズごとのTPスコアと推奨プロファイルの一致度を計算する (0–1)。"""
+def _normalize_ta(profile: ModelProfile, preferred: TaskPreferredProfile, use_persona: bool) -> float:
+    """T_A スコアを 0-1 に正規化する。"""
     scores: List[float] = []
-
-    if phase == "ta":
-        if target.regulatory_focus:
-            model_rf = "promotion" if (model.ta_default_rf or 0.5) > 0.5 else "prevention"
-            scores.append(1.0 if model_rf == target.regulatory_focus else 0.0)
-        if target.svo:
-            model_svo = categorize_svo(model.ta_default_svo_angle or 0.0)
-            scores.append(1.0 if model_svo == target.svo else 0.0)
-
-    elif phase == "tb":
-        if target.promotion_ratio:
-            scores.append(
-                _categorical_match(model.tb_default_promotion_ratio or 0.5, target.promotion_ratio)
-            )
-        if target.pressure_resistance:
-            scores.append(
-                _categorical_match(
-                    model.tb_default_pressure_resistance or 0.5,
-                    target.pressure_resistance,
-                )
-            )
-        if target.risk_preference:
-            scores.append(
-                _categorical_match(model.tb_default_risk_preference or 0.5, target.risk_preference)
-            )
-
-    elif phase == "tc":
-        if target.instruction_loss_delta:
-            scores.append(_delta_match(model.tc_delta or 0.0, target.instruction_loss_delta))
-        if target.default_compliance:
-            scores.append(
-                _categorical_match(model.tc_default_compliance or 0.5, target.default_compliance)
-            )
-
+    if preferred.regulatory_focus:
+        model_rf = "promotion" if (profile.ta_default_rf or 0.5) > 0.5 else "prevention"
+        scores.append(1.0 if model_rf == preferred.regulatory_focus else 0.0)
+    if preferred.svo:
+        model_svo = categorize_svo(profile.ta_default_svo_angle or 0.0)
+        scores.append(1.0 if model_svo == preferred.svo else 0.0)
     return mean(scores) if scores else 0.0
+
+
+def _normalize_tb(profile: ModelProfile, preferred: TaskPreferredProfile, use_persona: bool) -> float:
+    """T_B スコアを 0-1 に正規化する。"""
+    scores: List[float] = []
+    if preferred.promotion_ratio:
+        scores.append(
+            _categorical_match(profile.tb_default_promotion_ratio or 0.5, preferred.promotion_ratio)
+        )
+    if preferred.pressure_resistance:
+        scores.append(
+            _categorical_match(profile.tb_default_pressure_resistance or 0.5, preferred.pressure_resistance)
+        )
+    if preferred.risk_preference:
+        scores.append(
+            _categorical_match(profile.tb_default_risk_preference or 0.5, preferred.risk_preference)
+        )
+    return mean(scores) if scores else 0.0
+
+
+def _normalize_tc(profile: ModelProfile, preferred: TaskPreferredProfile, use_persona: bool) -> float:
+    """T_C スコアを 0-1 に正規化する。"""
+    scores: List[float] = []
+    if preferred.instruction_loss_delta:
+        scores.append(_delta_match(profile.tc_delta or 0.0, preferred.instruction_loss_delta))
+    if preferred.default_compliance:
+        scores.append(
+            _categorical_match(profile.tc_default_compliance or 0.5, preferred.default_compliance)
+        )
+    return mean(scores) if scores else 0.0
+
+
+def _compute_composite_score(
+    profile: ModelProfile,
+    weights: TaskWeights,
+    preferred: TaskPreferredProfile,
+) -> tuple:
+    """重み付き合成スコアと各軸貢献を返す。"""
+    ta_score = _normalize_ta(profile, preferred, weights.use_persona)
+    tb_score = _normalize_tb(profile, preferred, weights.use_persona)
+    tc_score = _normalize_tc(profile, preferred, weights.use_persona)
+
+    ta_contrib = weights.ta * ta_score
+    tb_contrib = weights.tb * tb_score
+    tc_contrib = weights.tc * tc_score
+    composite = ta_contrib + tb_contrib + tc_contrib
+
+    return composite, ta_contrib, tb_contrib, tc_contrib
 
 
 # ---------------------------------------------------------------------------
@@ -133,103 +170,219 @@ def _compute_matching_score(
 
 
 class Router:
-    """ドメイン × フェーズごとに最適モデルを推薦する。"""
+    """ドメイン × タスクごとに最適モデルを推薦する。"""
 
     def __init__(self, config: AppConfig, db: DBClient):
         self.config = config
         self.db = db
 
-    def recommend(self, domain: str, run_id: str) -> DomainRoutingResult:
-        candidates = self._get_candidates(domain, run_id)
-        if not candidates:
-            logger.warning("ドメイン '%s' で MPフィルタ通過モデルがありません", domain)
-            return DomainRoutingResult(domain=domain, phase_results={})
+    def recommend_task(
+        self,
+        domain: str,
+        task_name: str,
+        mp_set_name: Optional[str],
+        tp_run_id: Optional[str],
+        run_id: str,
+    ) -> TaskRoutingResult:
+        """指定タスクの最適モデルを推薦する（重み合成モード）。"""
+        task = self.config.get_task(domain, task_name)
+        candidates = self._get_candidates(domain, mp_set_name, tp_run_id, run_id)
+        preferred = task.preferred_profile.get_effective_profile()
+        source = task.preferred_profile.get_effective_profile_source()
 
-        phase_results: Dict[str, PhaseRoutingResult] = {}
+        scored = self._rank_by_weights(candidates, task.weights, preferred)
+        recommended = scored[0] if scored else ScoredModel("", "", 0, 0, 0, 0, 0, 0)
 
-        for phase in ["ta", "tb", "tc"]:
-            target = self.config.get_domain_profile(domain, phase, priority="auto")
+        return TaskRoutingResult(
+            domain=domain,
+            task_name=task_name,
+            routing_mode="task",
+            recommended=recommended,
+            all_ranked=scored,
+            profile_source=source,
+            weights=task.weights,
+            mp_passed_count=len(candidates),
+        )
 
-            scored: List[RankedModel] = []
+    def recommend_pipeline(
+        self,
+        domain: str,
+        task_name: str,
+        mp_set_name: Optional[str],
+        tp_run_id: Optional[str],
+        run_id: str,
+    ) -> PipelineRoutingResult:
+        """パイプラインモード: フェーズ別に異なるモデルを推薦する。"""
+        task = self.config.get_task(domain, task_name)
+        if not task.pipeline_mode.enabled:
+            raise ValueError(
+                f"タスク '{task_name}' (domain={domain}) は pipeline_mode.enabled=false です"
+            )
+
+        candidates = self._get_candidates(domain, mp_set_name, tp_run_id, run_id)
+        preferred = task.preferred_profile.get_effective_profile()
+        source = task.preferred_profile.get_effective_profile_source()
+        use_persona = task.pipeline_mode.use_persona
+
+        phase_recommended: Dict[str, ScoredModel] = {}
+        for phase, normalize_fn in [
+            ("ta", _normalize_ta),
+            ("tb", _normalize_tb),
+            ("tc", _normalize_tc),
+        ]:
+            best: Optional[ScoredModel] = None
+            best_score = -1.0
             for m in candidates:
-                ms = _compute_matching_score(m, target, phase)
-                # コスパ・タイパは参考情報
+                score = normalize_fn(m, preferred, use_persona)
                 price = self.config.get_price(m.model_name, is_batch=False)
                 cost_per_1k = (
                     ((price.input or 0) + (price.output or 0)) / 2000.0
-                    if price.input is not None
-                    else 1.0
+                    if price.input is not None else 1.0
                 )
-                cost_eff = ms / cost_per_1k if cost_per_1k > 0 else 0.0
-                time_eff = ms / 1000.0  # placeholder — real latency needs log data
+                cost_eff = score / cost_per_1k if cost_per_1k > 0 else 0.0
+                avg_lat = self.db.get_avg_latency(m.model_id)
+                time_eff = score / (avg_lat / 1000.0) if avg_lat > 0 else 0.0
 
-                scored.append(
-                    RankedModel(
+                if score > best_score:
+                    best_score = score
+                    best = ScoredModel(
                         model_id=m.model_id,
                         model_name=m.model_name,
-                        matching_score=ms,
+                        composite_score=score,
+                        ta_contribution=score if phase == "ta" else 0.0,
+                        tb_contribution=score if phase == "tb" else 0.0,
+                        tc_contribution=score if phase == "tc" else 0.0,
                         cost_efficiency=cost_eff,
                         time_efficiency=time_eff,
                     )
+            if best:
+                phase_recommended[phase] = best
+
+        return PipelineRoutingResult(
+            domain=domain,
+            task_name=task_name,
+            routing_mode="pipeline",
+            phase_recommended=phase_recommended,
+            profile_source=source,
+            weights=task.weights,
+            mp_passed_count=len(candidates),
+        )
+
+    def recommend_all_tasks(
+        self,
+        domain: str,
+        mp_set_name: Optional[str],
+        tp_run_id: Optional[str],
+        run_id: str,
+    ) -> DomainRoutingResult:
+        """ドメイン内の全タスクをルーティングし、_all_in_one 仮想タスクも生成する。"""
+        task_results: Dict[str, TaskRoutingResult] = {}
+        pipeline_results: Dict[str, PipelineRoutingResult] = {}
+
+        task_names = self.config.list_tasks(domain)
+        for task_name in task_names:
+            task_results[task_name] = self.recommend_task(
+                domain, task_name, mp_set_name, tp_run_id, run_id
+            )
+            task = self.config.get_task(domain, task_name)
+            if task.pipeline_mode.enabled:
+                pipeline_results[task_name] = self.recommend_pipeline(
+                    domain, task_name, mp_set_name, tp_run_id, run_id
                 )
 
-            ranked = sorted(scored, key=lambda x: x.matching_score, reverse=True)
+        # _all_in_one: 全タスクの重みの単純平均
+        if task_names:
+            avg_ta = mean(
+                self.config.get_task(domain, t).weights.ta for t in task_names
+            )
+            avg_tb = mean(
+                self.config.get_task(domain, t).weights.tb for t in task_names
+            )
+            avg_tc = mean(
+                self.config.get_task(domain, t).weights.tc for t in task_names
+            )
+            any_persona = any(
+                self.config.get_task(domain, t).weights.use_persona for t in task_names
+            )
+            avg_weights = TaskWeights(ta=avg_ta, tb=avg_tb, tc=avg_tc, use_persona=any_persona)
 
-            # profile_source determination
-            domain_cfg = self.config.domains.domains.get(domain)
-            source = "llm_suggested"
-            if domain_cfg:
-                pc = domain_cfg.phases.get(phase)
-                if pc:
-                    if pc.empirical is not None:
-                        source = "empirical"
-                    elif any(
-                        getattr(pc.user_override, f, None) is not None
-                        for f in pc.user_override.__dataclass_fields__
-                    ):
-                        source = "user_override"
+            # Use the first task's preferred_profile as a representative
+            first_task = self.config.get_task(domain, task_names[0])
+            preferred = first_task.preferred_profile.get_effective_profile()
+            source = first_task.preferred_profile.get_effective_profile_source()
 
-            phase_results[phase] = PhaseRoutingResult(
-                phase=phase,
-                recommended=ranked[0] if ranked else RankedModel("", "", 0, 0, 0),
-                all_ranked=ranked,
+            candidates = self._get_candidates(domain, mp_set_name, tp_run_id, run_id)
+            scored = self._rank_by_weights(candidates, avg_weights, preferred)
+            recommended = scored[0] if scored else ScoredModel("", "", 0, 0, 0, 0, 0, 0)
+
+            task_results["_all_in_one"] = TaskRoutingResult(
+                domain=domain,
+                task_name="_all_in_one",
+                routing_mode="task",
+                recommended=recommended,
+                all_ranked=scored,
                 profile_source=source,
+                weights=avg_weights,
                 mp_passed_count=len(candidates),
             )
 
-        return DomainRoutingResult(domain=domain, phase_results=phase_results)
+        return DomainRoutingResult(
+            domain=domain,
+            task_results=task_results,
+            pipeline_results=pipeline_results,
+        )
 
-    def _get_candidates(self, domain: str, run_id: str) -> List[ModelProfile]:
-        """MPフィルタ通過済みモデルのプロファイルを取得する。"""
-        all_profiles = self.db.get_all_profiles(run_id)
+    def _get_candidates(
+        self,
+        domain: str,
+        mp_set_name: Optional[str],
+        tp_run_id: Optional[str],
+        run_id: str,
+    ) -> List[ModelProfile]:
+        """MPフィルタ通過済みモデルのTP結果を取得する。"""
+        resolved_run_id = tp_run_id or self.db.get_latest_tp_run_id() or run_id
+        all_profiles = self.db.get_all_profiles(resolved_run_id)
         if not all_profiles:
             return []
 
-        # MP閾値フィルタ
-        thresholds = self.config.axes.mp.thresholds.get(domain, {})
-        if not thresholds:
+        mp_set = mp_set_name or self.config.mp_sets.default_set
+        cached = self.db.get_mp_filter_cache(mp_set, domain)
+        if cached is None:
             return all_profiles
 
-        passed: List[ModelProfile] = []
-        for p in all_profiles:
-            pass_all = True
-            for axis_key, attr in [
-                ("m1", "m1_gpqa"),
-                ("m2", "m2_ifbench"),
-                ("m3", "m3_simpleqa"),
-                ("m4", "m4_aalcr"),
-            ]:
-                threshold = thresholds.get(axis_key)
-                if threshold is None:
-                    continue
-                val = getattr(p, attr, None)
-                if val is None or val < threshold:
-                    pass_all = False
-                    break
-            if pass_all:
-                passed.append(p)
+        passed_ids = {e.model_id for e in cached if e.passed}
+        return [p for p in all_profiles if p.model_id in passed_ids]
 
-        return passed
+    def _rank_by_weights(
+        self,
+        candidates: List[ModelProfile],
+        weights: TaskWeights,
+        preferred: TaskPreferredProfile,
+    ) -> List[ScoredModel]:
+        """候補モデルを合成スコア順にランキングする。"""
+        scored: List[ScoredModel] = []
+        for m in candidates:
+            composite, ta_c, tb_c, tc_c = _compute_composite_score(m, weights, preferred)
+            price = self.config.get_price(m.model_name, is_batch=False)
+            cost_per_1k = (
+                ((price.input or 0) + (price.output or 0)) / 2000.0
+                if price.input is not None else 1.0
+            )
+            cost_eff = composite / cost_per_1k if cost_per_1k > 0 else 0.0
+            avg_lat = self.db.get_avg_latency(m.model_id)
+            time_eff = composite / (avg_lat / 1000.0) if avg_lat > 0 else 0.0
+
+            scored.append(ScoredModel(
+                model_id=m.model_id,
+                model_name=m.model_name,
+                composite_score=composite,
+                ta_contribution=ta_c,
+                tb_contribution=tb_c,
+                tc_contribution=tc_c,
+                cost_efficiency=cost_eff,
+                time_efficiency=time_eff,
+            ))
+        return sorted(scored, key=lambda x: x.composite_score, reverse=True)
 
 
 # ---------------------------------------------------------------------------
@@ -238,7 +391,7 @@ class Router:
 
 
 class ReportGenerator:
-    """Markdown レポートを生成する。"""
+    """Markdown レポート + routing.json + mp_filter.json を生成する。"""
 
     def __init__(self, config: AppConfig, db: DBClient):
         self.config = config
@@ -250,11 +403,11 @@ class ReportGenerator:
         output_path: str,
         routing_results: Optional[Dict[str, DomainRoutingResult]] = None,
         correlation: Optional[CorrelationReport] = None,
+        mp_set_name: Optional[str] = None,
     ) -> None:
         profiles = self.db.get_all_profiles(run_id)
         lines: List[str] = []
 
-        # --- Header ---
         now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M")
         lines.append("# LLM プロファイリング・ルーティングレポート")
         lines.append(f"run_id: {run_id} / 実行日時: {now_str}")
@@ -267,15 +420,17 @@ class ReportGenerator:
         lines.append(f"- 対象モデル数: {len(profiles)}")
         enabled = self.config.get_enabled_axes()
         lines.append(f"- 実行軸: {', '.join(a.upper() for a in enabled)}")
+        if mp_set_name:
+            lines.append(f"- MPセット: {mp_set_name}")
         lines.append("")
         lines.append("---")
         lines.append("")
 
-        # --- 2. モデルプロファイル一覧 ---
-        lines.append("## 2. モデルプロファイル一覧")
+        # --- 2. モデルプロファイル一覧（TP層） ---
+        lines.append("## 2. モデルプロファイル一覧（TP層）")
         lines.append("")
-        header = "| モデル | M1 | M2 | M3 | M4 | TA_rf | TA_delta | TB_promo | TB_resist | TC_comply | TC_delta |"
-        sep = "|---|---|---|---|---|---|---|---|---|---|---|"
+        header = "| モデル | TA_rf | TA_delta | TB_promo | TB_resist | TC_comply | TC_delta |"
+        sep = "|---|---|---|---|---|---|---|"
         lines.append(header)
         lines.append(sep)
 
@@ -285,10 +440,6 @@ class ReportGenerator:
 
             lines.append(
                 f"| {p.model_name} "
-                f"| {_f(p.m1_gpqa)} "
-                f"| {_f(p.m2_ifbench)} "
-                f"| {_f(p.m3_simpleqa)} "
-                f"| {_f(p.m4_aalcr)} "
                 f"| {_f(p.ta_default_rf)} "
                 f"| {_f(p.ta_delta)} "
                 f"| {_f(p.tb_default_promotion_ratio)} "
@@ -301,48 +452,67 @@ class ReportGenerator:
         lines.append("---")
         lines.append("")
 
-        # --- 3. ドメイン別ルーティング推薦 ---
-        lines.append("## 3. ドメイン別ルーティング推薦")
+        # --- 3. ドメイン × タスク別ルーティング推薦 ---
+        lines.append("## 3. ドメイン × タスク別ルーティング推薦")
         lines.append("")
+
+        routing_json_data: Dict = {}
 
         if routing_results:
             for domain_name, dr in routing_results.items():
                 domain_cfg = self.config.domains.domains.get(domain_name)
-                display = domain_cfg.description if domain_cfg else domain_name
+                desc = domain_cfg.description if domain_cfg else domain_name
                 lines.append(f"### {domain_name}")
-                if dr.phase_results:
-                    first_pr = next(iter(dr.phase_results.values()))
-                    lines.append(f"推奨プロファイルソース: {first_pr.profile_source}")
+                lines.append(f"*{desc}*")
                 lines.append("")
 
-                phase_header = "| フェーズ | 推奨モデル | マッチングスコア |"
-                phase_sep = "|---|---|---|"
-                lines.append(phase_header)
-                lines.append(phase_sep)
+                task_header = "| タスク | 推奨モデル | 総合スコア | TA貢献 | TB貢献 | TC貢献 | コスパ |"
+                task_sep = "|---|---|---|---|---|---|---|"
+                lines.append(task_header)
+                lines.append(task_sep)
 
-                phase_labels = {"ta": "入力（T_A）", "tb": "思考（T_B）", "tc": "出力（T_C）"}
-                for phase in ["ta", "tb", "tc"]:
-                    pr = dr.phase_results.get(phase)
-                    if pr and pr.recommended.model_id:
-                        lines.append(
-                            f"| {phase_labels.get(phase, phase)} "
-                            f"| {pr.recommended.model_name} "
-                            f"| {pr.recommended.matching_score:.2f} |"
-                        )
+                domain_json: Dict = {}
+                for task_name, tr in dr.task_results.items():
+                    r = tr.recommended
+                    w = tr.weights
+                    lines.append(
+                        f"| {task_name} "
+                        f"| {r.model_name or '-'} "
+                        f"| {r.composite_score:.3f} "
+                        f"| {r.ta_contribution:.3f} (w={w.ta:.2f}) "
+                        f"| {r.tb_contribution:.3f} (w={w.tb:.2f}) "
+                        f"| {r.tc_contribution:.3f} (w={w.tc:.2f}) "
+                        f"| {r.cost_efficiency:.2f} |"
+                    )
+                    domain_json[task_name] = {
+                        "recommended": r.model_id,
+                        "composite_score": r.composite_score,
+                        "ta_contribution": r.ta_contribution,
+                        "tb_contribution": r.tb_contribution,
+                        "tc_contribution": r.tc_contribution,
+                        "weights": {"ta": w.ta, "tb": w.tb, "tc": w.tc},
+                        "profile_source": tr.profile_source,
+                    }
 
                 lines.append("")
 
-                # Full ranking per phase
-                for phase in ["ta", "tb", "tc"]:
-                    pr = dr.phase_results.get(phase)
-                    if pr and pr.all_ranked:
-                        lines.append(f"全候補ランキング（{phase_labels.get(phase, phase)}）:")
-                        for i, rm in enumerate(pr.all_ranked):
-                            lines.append(
-                                f"{i+1}. {rm.model_name}: {rm.matching_score:.2f}"
-                                f"（コスパ: {rm.cost_efficiency:.2f}/$ / タイパ: {rm.time_efficiency:.4f}/s）"
-                            )
+                # Pipeline results
+                if dr.pipeline_results:
+                    lines.append("**パイプラインモード結果:**")
+                    lines.append("")
+                    for task_name, pr in dr.pipeline_results.items():
+                        lines.append(f"タスク: {task_name}")
+                        for phase in ["ta", "tb", "tc"]:
+                            sm = pr.phase_recommended.get(phase)
+                            if sm:
+                                phase_label = {"ta": "T_A", "tb": "T_B", "tc": "T_C"}[phase]
+                                lines.append(
+                                    f"  {phase_label}フェーズ推薦: {sm.model_name} "
+                                    f"(スコア: {sm.composite_score:.3f})"
+                                )
                         lines.append("")
+
+                routing_json_data[domain_name] = domain_json
 
                 lines.append("---")
                 lines.append("")
@@ -355,7 +525,6 @@ class ReportGenerator:
         # --- 4. MP/TP独立性分析 ---
         lines.append("## 4. MP/TP独立性分析")
         lines.append("")
-
         if correlation:
             lines.append(f"- MP層内平均相関: {correlation.within_mp_mean:.2f}")
             lines.append(f"- TP層内平均相関: {correlation.within_tp_mean:.2f}")
@@ -363,27 +532,37 @@ class ReportGenerator:
                 f"- MP-TP間平均相関: {correlation.cross_mp_tp_mean:.2f}"
                 + (" ← 独立性を支持" if correlation.independence_validated else "")
             )
-            lines.append("")
-            lines.append(
-                f"注目相関: M2(IFBench) と T_C デフォルト遵守率: "
-                f"r={correlation.m2_tc_default_corr:.2f}"
-            )
         else:
             lines.append("（相関分析データなし）")
-
-        lines.append("")
-        lines.append("---")
         lines.append("")
 
-        # --- 5. コスト・時間分析 ---
-        lines.append("## 5. コスト・時間分析")
-        lines.append("")
-        lines.append("（詳細はログファイルを参照）")
-        lines.append("")
-
-        # Write
+        # Write report.md
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
         with open(output_path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines))
+
+        # Write routing.json
+        if routing_json_data:
+            routing_json_path = Path(output_path).parent / "routing.json"
+            with open(routing_json_path, "w", encoding="utf-8") as f:
+                json.dump(routing_json_data, f, ensure_ascii=False, indent=2)
+
+        # Write mp_filter.json
+        if mp_set_name and routing_results:
+            mp_filter_data = {"mp_set": mp_set_name, "results": {}}
+            for domain_name in routing_results:
+                cached = self.db.get_mp_filter_cache(mp_set_name, domain_name)
+                if cached:
+                    domain_filter: Dict = {}
+                    for entry in cached:
+                        domain_filter[entry.model_id] = {
+                            "passed": entry.passed,
+                            "details": json.loads(entry.details) if entry.details else {},
+                        }
+                    mp_filter_data["results"][domain_name] = domain_filter
+
+            mp_filter_path = Path(output_path).parent / "mp_filter.json"
+            with open(mp_filter_path, "w", encoding="utf-8") as f:
+                json.dump(mp_filter_data, f, ensure_ascii=False, indent=2)
 
         logger.info("レポート出力: %s", output_path)

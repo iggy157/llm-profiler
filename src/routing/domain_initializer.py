@@ -16,8 +16,11 @@ from src.scoring.scorer import Scorer, TaskResult
 from src.utils.config_loader import (
     AppConfig,
     DomainConfig,
-    DomainPhaseConfig,
-    DomainPhaseProfile,
+    TaskConfig,
+    TaskPreferredProfileConfig,
+    TaskPreferredProfile,
+    TaskWeights,
+    PipelineModeConfig,
 )
 
 logger = logging.getLogger("llm_profiler")
@@ -165,32 +168,36 @@ class DomainInitializer:
 
         logger.info("[init-domain] 生成完了")
 
+        # LLM生成結果からフラットな推奨プロファイルを構築
+        merged_profile = TaskPreferredProfile()
+        for phase_key in ["ta", "tb", "tc"]:
+            phase_data = parsed.get(phase_key, {})
+            for k, v in phase_data.items():
+                if hasattr(merged_profile, k) and v is not None:
+                    setattr(merged_profile, k, v)
+
+        # デフォルトタスクを1つ作成（ユーザーが後で分割・調整）
+        default_task = TaskConfig(
+            name="default",
+            description=f"{description}（自動生成）",
+            weights=TaskWeights(ta=0.33, tb=0.34, tc=0.33, use_persona=True),
+            preferred_profile=TaskPreferredProfileConfig(
+                llm_suggested=merged_profile,
+                user_override=TaskPreferredProfile(),
+                empirical=None,
+            ),
+            pipeline_mode=PipelineModeConfig(enabled=False, use_persona=True),
+        )
+
         domain_config = DomainConfig(
             name=name,
             description=description,
-            phases={
-                "ta": DomainPhaseConfig(
-                    llm_suggested=DomainPhaseProfile(**parsed["ta"]),
-                    user_override=DomainPhaseProfile(),
-                    empirical=None,
-                ),
-                "tb": DomainPhaseConfig(
-                    llm_suggested=DomainPhaseProfile(**parsed["tb"]),
-                    user_override=DomainPhaseProfile(),
-                    empirical=None,
-                ),
-                "tc": DomainPhaseConfig(
-                    llm_suggested=DomainPhaseProfile(**parsed["tc"]),
-                    user_override=DomainPhaseProfile(),
-                    empirical=None,
-                ),
-            },
+            tasks={"default": default_task},
         )
 
-        # コンソール表示
-        ta_p = domain_config.phases["ta"].llm_suggested
-        tb_p = domain_config.phases["tb"].llm_suggested
-        tc_p = domain_config.phases["tc"].llm_suggested
+        ta_p = TaskPreferredProfile(**parsed.get("ta", {}))
+        tb_p = TaskPreferredProfile(**parsed.get("tb", {}))
+        tc_p = TaskPreferredProfile(**parsed.get("tc", {}))
 
         logger.info("")
         logger.info("推奨プロファイル:")
@@ -229,30 +236,45 @@ class DomainInitializer:
         domain_name = domain_config.name
 
         if domain_name in existing["domains"]:
-            # 既存: llm_suggested のみ上書き
-            for phase in ["ta", "tb", "tc"]:
-                profile = domain_config.phases[phase].llm_suggested
-                profile_dict = self._profile_to_dict(profile)
-                existing["domains"][domain_name]["phases"][phase][
-                    "llm_suggested"
-                ] = profile_dict
+            # 既存: default タスクの llm_suggested のみ上書き
+            tasks_section = existing["domains"][domain_name].setdefault("tasks", {})
+            default_task = tasks_section.setdefault("default", {})
+            pp = default_task.setdefault("preferred_profile", {})
+            task_cfg = domain_config.tasks.get("default")
+            if task_cfg:
+                pp["llm_suggested"] = self._profile_to_dict(
+                    task_cfg.preferred_profile.llm_suggested
+                )
             logger.info(
                 "[init-domain] ドメイン '%s' の llm_suggested を更新しました",
                 domain_name,
             )
         else:
-            # 新規
+            # 新規: タスク構造で追加
+            task_cfg = domain_config.tasks["default"]
             existing["domains"][domain_name] = {
                 "description": domain_config.description,
-                "phases": {
-                    phase: {
-                        "llm_suggested": self._profile_to_dict(
-                            domain_config.phases[phase].llm_suggested
-                        ),
-                        "user_override": {},
-                        "empirical": None,
-                    }
-                    for phase in ["ta", "tb", "tc"]
+                "tasks": {
+                    "default": {
+                        "description": task_cfg.description,
+                        "weights": {
+                            "ta": task_cfg.weights.ta,
+                            "tb": task_cfg.weights.tb,
+                            "tc": task_cfg.weights.tc,
+                            "use_persona": task_cfg.weights.use_persona,
+                        },
+                        "preferred_profile": {
+                            "llm_suggested": self._profile_to_dict(
+                                task_cfg.preferred_profile.llm_suggested
+                            ),
+                            "user_override": {},
+                            "empirical": None,
+                        },
+                        "pipeline_mode": {
+                            "enabled": False,
+                            "use_persona": True,
+                        },
+                    },
                 },
             }
             logger.info(
@@ -268,8 +290,8 @@ class DomainInitializer:
         )
 
     @staticmethod
-    def _profile_to_dict(profile: DomainPhaseProfile) -> dict:
-        """DomainPhaseProfile を None 値を除いた dict に変換する。"""
+    def _profile_to_dict(profile: TaskPreferredProfile) -> dict:
+        """TaskPreferredProfile を None 値を除いた dict に変換する。"""
         return {k: v for k, v in asdict(profile).items() if v is not None}
 
 

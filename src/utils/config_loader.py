@@ -36,7 +36,6 @@ class ModelConfig:
 @dataclass
 class MpConfig:
     enabled: bool
-    thresholds: Dict[str, Dict[str, Optional[float]]]
 
 
 @dataclass
@@ -174,7 +173,7 @@ class CostsConfig:
 
 
 @dataclass
-class DomainPhaseProfile:
+class TaskPreferredProfile:
     regulatory_focus: Optional[str] = None
     svo: Optional[str] = None
     schwartz_high: Optional[List[str]] = None
@@ -186,14 +185,14 @@ class DomainPhaseProfile:
 
 
 @dataclass
-class DomainPhaseConfig:
-    llm_suggested: DomainPhaseProfile
-    user_override: DomainPhaseProfile
-    empirical: Optional[DomainPhaseProfile]
+class TaskPreferredProfileConfig:
+    llm_suggested: TaskPreferredProfile
+    user_override: TaskPreferredProfile
+    empirical: Optional[TaskPreferredProfile]
 
-    def get_effective_profile(self) -> DomainPhaseProfile:
+    def get_effective_profile(self) -> TaskPreferredProfile:
         """empirical > user_override > llm_suggested の優先順で非Nullフィールドを返す"""
-        result = DomainPhaseProfile()
+        result = TaskPreferredProfile()
         for fld in result.__dataclass_fields__:
             value = None
             if self.empirical is not None:
@@ -205,17 +204,65 @@ class DomainPhaseConfig:
             setattr(result, fld, value)
         return result
 
+    def get_effective_profile_source(self) -> str:
+        """実際に使われた層の名前を返す"""
+        if self.empirical is not None:
+            for fld in self.empirical.__dataclass_fields__:
+                if getattr(self.empirical, fld, None) is not None:
+                    return "empirical"
+        for fld in self.user_override.__dataclass_fields__:
+            if getattr(self.user_override, fld, None) is not None:
+                return "user_override"
+        return "llm_suggested"
+
+
+@dataclass
+class PipelineModeConfig:
+    enabled: bool
+    use_persona: bool = True
+
+
+@dataclass
+class TaskWeights:
+    ta: float
+    tb: float
+    tc: float
+    use_persona: bool
+
+
+@dataclass
+class TaskConfig:
+    name: str
+    description: str
+    weights: TaskWeights
+    preferred_profile: TaskPreferredProfileConfig
+    pipeline_mode: PipelineModeConfig
+
 
 @dataclass
 class DomainConfig:
     name: str
     description: str
-    phases: Dict[str, DomainPhaseConfig]
+    tasks: Dict[str, TaskConfig]
 
 
 @dataclass
 class DomainsConfig:
     domains: Dict[str, DomainConfig]
+
+
+@dataclass
+class MPSetConfig:
+    name: str
+    description: str
+    metrics: List[str]
+    thresholds: Dict[str, Dict[str, Optional[float]]]  # domain → metric → threshold
+
+
+@dataclass
+class MPSetsConfig:
+    default_set: str
+    sets: Dict[str, MPSetConfig]
 
 
 @dataclass
@@ -225,9 +272,23 @@ class AppConfig:
     settings: SettingsConfig
     costs: CostsConfig
     domains: DomainsConfig
+    mp_sets: MPSetsConfig
 
     def get_enabled_models(self) -> List[ModelConfig]:
         return [m for m in self.models if m.enabled]
+
+    def get_mp_set(self, name: Optional[str] = None) -> MPSetConfig:
+        """name が None の場合は default_set を返す。"""
+        set_name = name or self.mp_sets.default_set
+        if set_name not in self.mp_sets.sets:
+            raise ValueError(
+                f"MPセット '{set_name}' が mp_sets.yaml に定義されていません。"
+                f"利用可能なセット: {list(self.mp_sets.sets.keys())}"
+            )
+        return self.mp_sets.sets[set_name]
+
+    def list_mp_sets(self) -> List[str]:
+        return list(self.mp_sets.sets.keys())
 
     def get_enabled_axes(self) -> List[str]:
         result = []
@@ -246,6 +307,30 @@ class AppConfig:
 
     def get_enabled_tb_characters(self) -> List[str]:
         return [k for k, v in self.axes.tb.characters.items() if v]
+
+    def get_task(self, domain: str, task_name: str) -> TaskConfig:
+        """指定ドメイン×タスクの TaskConfig を返す。"""
+        domain_cfg = self.domains.domains.get(domain)
+        if domain_cfg is None:
+            raise ValueError(f"Unknown domain: {domain}")
+        task_cfg = domain_cfg.tasks.get(task_name)
+        if task_cfg is None:
+            raise ValueError(
+                f"Unknown task '{task_name}' in domain '{domain}'. "
+                f"利用可能なタスク: {list(domain_cfg.tasks.keys())}"
+            )
+        return task_cfg
+
+    def list_tasks(self, domain: str) -> List[str]:
+        """ドメイン内のタスク名一覧を返す。"""
+        domain_cfg = self.domains.domains.get(domain)
+        if domain_cfg is None:
+            raise ValueError(f"Unknown domain: {domain}")
+        return list(domain_cfg.tasks.keys())
+
+    def list_domains(self) -> List[str]:
+        """ドメイン名一覧を返す。"""
+        return list(self.domains.domains.keys())
 
     def get_price(self, model_name: str, is_batch: bool = False) -> PricingEntry:
         """モデルの価格情報を返す。is_batch=True の場合 batch 単価を返す。"""
@@ -266,29 +351,6 @@ class AppConfig:
             )
         return entry
 
-    def get_domain_profile(
-        self, domain: str, phase: str, priority: str = "auto"
-    ) -> DomainPhaseProfile:
-        domain_cfg = self.domains.domains.get(domain)
-        if domain_cfg is None:
-            raise ValueError(f"Unknown domain: {domain}")
-        phase_cfg = domain_cfg.phases.get(phase)
-        if phase_cfg is None:
-            raise ValueError(f"Unknown phase: {phase}")
-
-        if priority == "auto":
-            return phase_cfg.get_effective_profile()
-        elif priority == "empirical":
-            if phase_cfg.empirical is not None:
-                return phase_cfg.empirical
-            return DomainPhaseProfile()
-        elif priority == "user_override":
-            return phase_cfg.user_override
-        elif priority == "llm_suggested":
-            return phase_cfg.llm_suggested
-        else:
-            raise ValueError(f"Unknown priority: {priority}")
-
 
 # ---------------------------------------------------------------------------
 # ConfigLoader
@@ -305,12 +367,14 @@ class ConfigLoader:
         settings_data = self._load_yaml("settings.yaml")
         costs_data = self._load_yaml("costs.yaml")
         domains_data = self._load_yaml("domains.yaml")
+        mp_sets_data = self._load_yaml("mp_sets.yaml")
 
         models = self._parse_models(models_data)
         axes = self._parse_axes(axes_data)
         settings = self._parse_settings(settings_data)
         costs = self._parse_costs(costs_data)
         domains = self._parse_domains(domains_data)
+        mp_sets = self._parse_mp_sets(mp_sets_data)
 
         return AppConfig(
             models=models,
@@ -318,6 +382,7 @@ class ConfigLoader:
             settings=settings,
             costs=costs,
             domains=domains,
+            mp_sets=mp_sets,
         )
 
     def _load_yaml(self, filename: str) -> dict:
@@ -367,7 +432,6 @@ class ConfigLoader:
         mp_data = a.get("mp", {})
         mp = MpConfig(
             enabled=mp_data.get("enabled", False),
-            thresholds=mp_data.get("thresholds", {}),
         )
 
         ta_data = a.get("ta", {})
@@ -517,36 +581,101 @@ class ConfigLoader:
         domains_raw = data.get("domains", {})
         domains: Dict[str, DomainConfig] = {}
         for domain_name, domain_data in domains_raw.items():
-            phases: Dict[str, DomainPhaseConfig] = {}
-            for phase_name, phase_data in domain_data.get("phases", {}).items():
-                if phase_name not in VALID_PHASES:
+            tasks: Dict[str, TaskConfig] = {}
+            for task_name, task_data in domain_data.get("tasks", {}).items():
+                # weights
+                w = task_data.get("weights", {})
+                ta_w = float(w.get("ta", 0.0))
+                tb_w = float(w.get("tb", 0.0))
+                tc_w = float(w.get("tc", 0.0))
+                if not (0.0 <= ta_w <= 1.0 and 0.0 <= tb_w <= 1.0 and 0.0 <= tc_w <= 1.0):
                     raise ValueError(
-                        f"domains.yaml: phase '{phase_name}' は無効です (domain={domain_name}). "
-                        f"有効値: {VALID_PHASES}"
+                        f"domains.yaml: タスク '{task_name}' の weights は 0.0〜1.0 の範囲内が必要です "
+                        f"(domain={domain_name})"
                     )
-                phases[phase_name] = DomainPhaseConfig(
-                    llm_suggested=self._parse_profile(
-                        phase_data.get("llm_suggested", {})
-                    ),
-                    user_override=self._parse_profile(
-                        phase_data.get("user_override", {})
-                    ),
-                    empirical=self._parse_profile(phase_data.get("empirical"))
-                    if phase_data.get("empirical")
+                if abs(ta_w + tb_w + tc_w - 1.0) > 0.001:
+                    raise ValueError(
+                        f"domains.yaml: タスク '{task_name}' の weights の合計が 1.0 ではありません: "
+                        f"ta={ta_w} + tb={tb_w} + tc={tc_w} = {ta_w + tb_w + tc_w} "
+                        f"(domain={domain_name})"
+                    )
+                weights = TaskWeights(
+                    ta=ta_w, tb=tb_w, tc=tc_w,
+                    use_persona=w.get("use_persona", True),
+                )
+
+                # preferred_profile
+                pp = task_data.get("preferred_profile", {})
+                preferred_profile = TaskPreferredProfileConfig(
+                    llm_suggested=self._parse_task_profile(pp.get("llm_suggested", {})),
+                    user_override=self._parse_task_profile(pp.get("user_override", {})),
+                    empirical=self._parse_task_profile(pp.get("empirical"))
+                    if pp.get("empirical")
                     else None,
+                )
+
+                # pipeline_mode
+                pm = task_data.get("pipeline_mode", {})
+                pipeline_mode = PipelineModeConfig(
+                    enabled=pm.get("enabled", False),
+                    use_persona=pm.get("use_persona", True),
+                )
+
+                tasks[task_name] = TaskConfig(
+                    name=task_name,
+                    description=task_data.get("description", ""),
+                    weights=weights,
+                    preferred_profile=preferred_profile,
+                    pipeline_mode=pipeline_mode,
                 )
             domains[domain_name] = DomainConfig(
                 name=domain_name,
                 description=domain_data.get("description", ""),
-                phases=phases,
+                tasks=tasks,
             )
         return DomainsConfig(domains=domains)
 
+    # --- mp_sets ---
+
+    def _parse_mp_sets(self, data: dict) -> MPSetsConfig:
+        default_set = data.get("default_set", "default")
+        sets_raw = data.get("sets", {})
+        sets: Dict[str, MPSetConfig] = {}
+
+        for set_name, set_data in sets_raw.items():
+            metrics = set_data.get("metrics", [])
+            if not metrics:
+                raise ValueError(
+                    f"mp_sets.yaml: セット '{set_name}' に metrics が定義されていません"
+                )
+            thresholds_raw = set_data.get("thresholds", {})
+            thresholds: Dict[str, Dict[str, Optional[float]]] = {}
+            for domain, domain_thresholds in thresholds_raw.items():
+                thresholds[domain] = {
+                    k: v for k, v in (domain_thresholds or {}).items()
+                }
+            sets[set_name] = MPSetConfig(
+                name=set_name,
+                description=set_data.get("description", ""),
+                metrics=metrics,
+                thresholds=thresholds,
+            )
+
+        if default_set not in sets and sets:
+            logger.warning(
+                "mp_sets.yaml: default_set '%s' が定義されていません。"
+                "最初のセットをデフォルトにします",
+                default_set,
+            )
+            default_set = next(iter(sets))
+
+        return MPSetsConfig(default_set=default_set, sets=sets)
+
     @staticmethod
-    def _parse_profile(data: Any) -> DomainPhaseProfile:
+    def _parse_task_profile(data: Any) -> TaskPreferredProfile:
         if not data or not isinstance(data, dict):
-            return DomainPhaseProfile()
-        return DomainPhaseProfile(
+            return TaskPreferredProfile()
+        return TaskPreferredProfile(
             regulatory_focus=data.get("regulatory_focus"),
             svo=data.get("svo"),
             schwartz_high=data.get("schwartz_high"),

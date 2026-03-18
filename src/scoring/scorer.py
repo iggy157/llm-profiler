@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from statistics import mean
 from typing import Any, Dict, List, Optional
 
-from src.utils.config_loader import AppConfig, DomainPhaseProfile
+from src.utils.config_loader import AppConfig, TaskPreferredProfile
 from src.utils.db import DBClient, ModelProfile
 
 logger = logging.getLogger("llm_profiler")
@@ -121,7 +121,10 @@ class Scorer:
         return profiles
 
     def compute_mp_tp_correlation(self, run_id: str) -> Optional[CorrelationReport]:
-        """MP/TP 独立性の相関行列を計算する。pandas がなければスキップ。"""
+        """MP/TP 独立性の相関行列を計算する。pandas がなければスキップ。
+
+        MPスコアは mp_scores テーブル（キーバリュー形式）から取得する。
+        """
         try:
             import numpy as np
             import pandas as pd
@@ -139,7 +142,15 @@ class Scorer:
             )
             return None
 
-        mp_cols = ["m1_gpqa", "m2_ifbench", "m3_simpleqa", "m4_aalcr"]
+        # MP スコアを mp_scores テーブルから取得
+        all_mp_scores = self.db.get_all_mp_scores()
+
+        # 全モデルに共通するメトリクス名を収集
+        mp_metric_names: set = set()
+        for model_scores in all_mp_scores.values():
+            mp_metric_names.update(model_scores.keys())
+        mp_cols = sorted(mp_metric_names)
+
         tp_cols = [
             "ta_default_rf",
             "ta_default_svo_angle",
@@ -151,13 +162,15 @@ class Scorer:
             "tc_default_compliance",
             "tc_delta",
         ]
-        all_cols = mp_cols + tp_cols
 
         rows = []
         for p in profiles:
             row = {}
-            for c in mp_cols:
-                row[c] = getattr(p, c, None)
+            # MP scores from mp_scores table
+            model_mp = all_mp_scores.get(p.model_id, {})
+            for metric in mp_cols:
+                row[metric] = model_mp.get(metric)
+            # TP scores from profiles table
             row["ta_default_rf"] = p.ta_default_rf
             row["ta_default_svo_angle"] = p.ta_default_svo_angle
             row["ta_delta"] = p.ta_delta
@@ -170,7 +183,6 @@ class Scorer:
             rows.append(row)
 
         df = pd.DataFrame(rows)
-        # Drop columns with all NaN
         df = df.dropna(axis=1, how="all")
         available_mp = [c for c in mp_cols if c in df.columns]
         available_tp = [c for c in tp_cols if c in df.columns]
@@ -184,24 +196,21 @@ class Scorer:
         n_mp = len(available_mp)
         n_tp = len(available_tp)
 
-        # Within-MP mean correlation
         mp_block = corr.loc[available_mp, available_mp].values
         mp_triu = mp_block[np.triu_indices(n_mp, k=1)]
         within_mp = float(np.nanmean(mp_triu)) if len(mp_triu) > 0 else 0.0
 
-        # Within-TP mean correlation
         tp_block = corr.loc[available_tp, available_tp].values
         tp_triu = tp_block[np.triu_indices(n_tp, k=1)]
         within_tp = float(np.nanmean(tp_triu)) if len(tp_triu) > 0 else 0.0
 
-        # Cross MP-TP mean absolute correlation
         cross_block = corr.loc[available_mp, available_tp].abs().values
         cross_mean = float(np.nanmean(cross_block))
 
-        # M2-TC correlation
+        # ifbench-TC correlation (互換性のため名前が変わっても動くように)
         m2_tc = 0.0
-        if "m2_ifbench" in corr.columns and "tc_default_compliance" in corr.columns:
-            m2_tc = float(corr.loc["m2_ifbench", "tc_default_compliance"])
+        if "ifbench" in corr.columns and "tc_default_compliance" in corr.columns:
+            m2_tc = float(corr.loc["ifbench", "tc_default_compliance"])
 
         validated = cross_mean < min(within_mp, within_tp) if (within_mp > 0 and within_tp > 0) else False
 
@@ -228,9 +237,9 @@ class Scorer:
         self,
         domain: str,
         task_results: List[TaskResult],
-    ) -> Dict[str, DomainPhaseProfile]:
+    ) -> Dict[str, TaskPreferredProfile]:
         """下流タスク実験結果から empirical 推奨プロファイルを計算する。"""
-        profiles: Dict[str, DomainPhaseProfile] = {}
+        profiles: Dict[str, TaskPreferredProfile] = {}
 
         for phase in ["ta", "tb", "tc"]:
             phase_results = [r for r in task_results if r.phase == phase]
@@ -245,7 +254,7 @@ class Scorer:
             rf_cat = "promotion" if (bp.ta_default_rf or 0.5) > 0.5 else "prevention"
             svo_cat = categorize_svo(bp.ta_default_svo_angle or 0.0)
 
-            profiles[phase] = DomainPhaseProfile(
+            profiles[phase] = TaskPreferredProfile(
                 regulatory_focus=rf_cat,
                 svo=svo_cat,
                 promotion_ratio=_to_level(bp.tb_default_promotion_ratio),

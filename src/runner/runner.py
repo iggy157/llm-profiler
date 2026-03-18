@@ -18,16 +18,28 @@ from src.axes.ta import TAAxis
 from src.axes.tb import TBAxis
 from src.axes.tc import TCAxis
 from src.batch import get_engine, BaseEngine
+from src.mp.mp_score_fetcher import (
+    fetch_from_huggingface,
+    update_scores_yaml,
+    MANUAL_METRIC_URLS,
+)
 from src.routing.domain_initializer import (
     DomainInitializer,
     update_empirical_from_results,
 )
-from src.routing.router import Router, ReportGenerator, DomainRoutingResult
+from src.routing.router import (
+    Router,
+    ReportGenerator,
+    DomainRoutingResult,
+    TaskRoutingResult,
+    PipelineRoutingResult,
+)
 from src.scoring.scorer import Scorer, CorrelationReport
 from src.utils.config_loader import (
     AppConfig,
     ConfigLoader,
     ModelConfig,
+    MPSetConfig,
     SettingsConfig,
 )
 from src.utils.db import DBClient
@@ -125,6 +137,10 @@ class Runner:
         self.total_cost_usd: float = 0.0
         self.total_api_calls: int = 0
         self.mp_layer: Optional[MPLayer] = None
+        self.mp_set_name: Optional[str] = None
+        self.target_domain: str = "all"
+        self.target_task: str = "all-tasks"
+        self.pipeline_mode: bool = False
 
     # ------------------------------------------------------------------
     # 初期化
@@ -227,8 +243,16 @@ class Runner:
     # メイン実行フロー
     # ------------------------------------------------------------------
 
-    async def run(self) -> RunSummary:
-        """メインの実行フロー。"""
+    async def run(
+        self,
+        mp_set_name: Optional[str] = None,
+        domain: str = "all",
+        task: str = "all-tasks",
+    ) -> RunSummary:
+        """全体実行フロー（TP測定 + ルーティング）。"""
+        self.mp_set_name = mp_set_name
+        self.target_domain = domain
+        self.target_task = task
         start_time = datetime.utcnow()
         self._initialize()
         config = self.config
@@ -339,6 +363,152 @@ class Runner:
 
         return summary
 
+    async def run_tp(self) -> RunSummary:
+        """TP測定のみ実行（MPと完全に無関係）。"""
+        start_time = datetime.utcnow()
+        self._initialize()
+        config = self.config
+        enabled_models = config.get_enabled_models()
+        axes_completed: List[str] = []
+
+        # TP層のみ実行
+        for axis_name, run_fn in [
+            ("ta", self._run_ta),
+            ("tb", self._run_tb),
+            ("tc", self._run_tc),
+        ]:
+            if axis_name in config.get_enabled_axes():
+                logger.info("===== %s測定 =====", axis_name.upper())
+                try:
+                    await run_fn(enabled_models)
+                    axes_completed.append(axis_name)
+                except Exception as e:
+                    msg = f"{axis_name.upper()}測定でエラー: {e}"
+                    logger.error(msg)
+                    self.errors.append(msg)
+
+        # スコア計算
+        logger.info("===== スコア計算 =====")
+        try:
+            await self._run_scoring()
+        except Exception as e:
+            msg = f"スコア計算でエラー: {e}"
+            logger.error(msg)
+            self.errors.append(msg)
+
+        end_time = datetime.utcnow()
+        duration = (end_time - start_time).total_seconds()
+        report_path = str(
+            Path(config.settings.output.reports_dir, f"{self.run_id}_tp_report.md")
+        )
+
+        summary = RunSummary(
+            run_id=self.run_id,
+            start_time=start_time,
+            end_time=end_time,
+            total_duration_sec=duration,
+            total_cost_usd=self.total_cost_usd,
+            total_api_calls=self.total_api_calls,
+            models_profiled=[m.id for m in enabled_models],
+            axes_completed=axes_completed,
+            errors=self.errors,
+            report_path=report_path,
+        )
+        self._print_summary(summary)
+
+        if self.db:
+            self.db.close()
+        return summary
+
+    async def run_routing(
+        self,
+        mp_set_name: Optional[str] = None,
+        domain: str = "all",
+        task: str = "all-tasks",
+        pipeline: bool = False,
+        tp_run_id: Optional[str] = None,
+    ) -> RunSummary:
+        """既存のTP結果 + 指定MPセットでルーティングのみ実行。"""
+        self.mp_set_name = mp_set_name
+        self.target_domain = domain
+        self.target_task = task
+        self.pipeline_mode = pipeline
+        start_time = datetime.utcnow()
+        self._initialize()
+        config = self.config
+        enabled_models = config.get_enabled_models()
+
+        # TP結果の run_id を解決（省略時は最新）
+        if tp_run_id:
+            self.run_id = tp_run_id
+        # else: _initialize() で生成済みの run_id を使用
+
+        # MP層実行
+        logger.info("===== MP層 =====")
+        self.mp_layer = MPLayer(config)
+        mp_result = self.mp_layer.run(enabled_models, mp_set_name)
+
+        # フィルタ結果をキャッシュに保存
+        import json as _json
+        for domain_name, dr in mp_result.domain_results.items():
+            for model_id, detail in dr.details.items():
+                self.db.save_mp_filter_results(
+                    mp_set_name=mp_result.mp_set_name,
+                    domain=domain_name,
+                    model_id=model_id,
+                    passed=(model_id in dr.passed),
+                    details=_json.dumps(detail),
+                )
+
+        # ルーティング実行
+        logger.info("===== ルーティング =====")
+        routing_recommendations: Dict[str, Dict[str, str]] = {}
+        try:
+            routing_recommendations = await self._run_routing()
+        except Exception as e:
+            msg = f"ルーティングでエラー: {e}"
+            logger.error(msg)
+            self.errors.append(msg)
+
+        # ルーティング結果の保存先
+        mp_set_resolved = mp_set_name or config.mp_sets.default_set
+        timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        routing_dir = Path(
+            "results/routing",
+            f"{mp_set_resolved}__{domain}__{timestamp}",
+        )
+        routing_dir.mkdir(parents=True, exist_ok=True)
+
+        report_path = str(routing_dir / "report.md")
+        try:
+            await self._run_report(report_path)
+        except Exception as e:
+            msg = f"レポート出力でエラー: {e}"
+            logger.error(msg)
+            self.errors.append(msg)
+
+        end_time = datetime.utcnow()
+        duration = (end_time - start_time).total_seconds()
+
+        summary = RunSummary(
+            run_id=self.run_id,
+            start_time=start_time,
+            end_time=end_time,
+            total_duration_sec=duration,
+            total_cost_usd=self.total_cost_usd,
+            total_api_calls=self.total_api_calls,
+            models_profiled=[m.id for m in enabled_models],
+            axes_completed=["mp", "routing"],
+            errors=self.errors,
+            report_path=report_path,
+            routing_recommendations=routing_recommendations,
+        )
+        self._print_summary(summary)
+
+        if self.db:
+            self.db.close()
+        return summary
+
     # ------------------------------------------------------------------
     # 各軸の実行（プレースホルダー — 後のフェーズで実装）
     # ------------------------------------------------------------------
@@ -346,13 +516,28 @@ class Runner:
     async def _run_mp(self, models: List[ModelConfig]) -> None:
         """MP層スコア読み込みと閾値フィルタ。"""
         self.mp_layer = MPLayer(self.config)
-        mp_result = self.mp_layer.run(models)
-        self.db.upsert_mp_scores(self.run_id, mp_result)
-        if mp_result.has_null_scores:
-            logger.warning(
-                "一部モデルにnullのMPスコアがあります。閾値未達として扱われます"
-            )
-        logger.info("MPスコア読み込み完了")
+        mp_result = self.mp_layer.run(models, self.mp_set_name)
+
+        # scores.yaml の全スコアを mp_scores テーブルに同期
+        all_scores = self.mp_layer.get_all_scores()
+        for model in models:
+            model_scores = all_scores.get(model.model_name, {})
+            if model_scores:
+                self.db.upsert_mp_scores_bulk(model.id, model_scores, source="manual")
+
+        # フィルタ結果をキャッシュに保存
+        import json as _json
+        for domain, dr in mp_result.domain_results.items():
+            for model_id, detail in dr.details.items():
+                self.db.save_mp_filter_results(
+                    mp_set_name=mp_result.mp_set_name,
+                    domain=domain,
+                    model_id=model_id,
+                    passed=(model_id in dr.passed),
+                    details=_json.dumps(detail),
+                )
+
+        logger.info("MPスコア読み込み完了 (セット: %s)", mp_result.mp_set_name)
 
     async def _run_ta(self, models: List[ModelConfig]) -> None:
         """T_A測定（価値観判断傾向 + LLM-as-Judge）。"""
@@ -399,20 +584,98 @@ class Runner:
         logger.info("スコア計算完了")
 
     async def _run_routing(self) -> Dict[str, Dict[str, str]]:
-        """全ドメインのルーティングを実行する。"""
+        """ドメイン × タスク別ルーティングを実行する。"""
         router = Router(self.config, self.db)
         recommendations: Dict[str, Dict[str, str]] = {}
         self._routing_results: Dict[str, DomainRoutingResult] = {}
+        mp_set_resolved = self.mp_set_name or self.config.mp_sets.default_set
 
-        for domain_name in self.config.domains.domains:
-            result = router.recommend(domain_name, self.run_id)
+        # ドメイン選択
+        if self.target_domain == "all":
+            domains = list(self.config.domains.domains.keys())
+        else:
+            domains = [self.target_domain]
+
+        for domain_name in domains:
+            if self.target_task == "all-tasks":
+                # 全タスクルーティング（_all_in_one含む）
+                result = router.recommend_all_tasks(
+                    domain_name, self.mp_set_name, None, self.run_id
+                )
+            else:
+                # 単一タスク
+                if self.pipeline_mode:
+                    pr = router.recommend_pipeline(
+                        domain_name, self.target_task,
+                        self.mp_set_name, None, self.run_id
+                    )
+                    result = DomainRoutingResult(
+                        domain=domain_name,
+                        task_results={},
+                        pipeline_results={self.target_task: pr},
+                    )
+                else:
+                    tr = router.recommend_task(
+                        domain_name, self.target_task,
+                        self.mp_set_name, None, self.run_id
+                    )
+                    result = DomainRoutingResult(
+                        domain=domain_name,
+                        task_results={self.target_task: tr},
+                        pipeline_results={},
+                    )
+
             self._routing_results[domain_name] = result
-            self.db.save_routing_result(self.run_id, domain_name, result)
-            recommendations[domain_name] = {
-                phase: pr.recommended.model_id
-                for phase, pr in result.phase_results.items()
-                if pr.recommended.model_id
-            }
+
+            # DB保存
+            for task_name, tr in result.task_results.items():
+                self.db.save_task_routing_result(
+                    run_id=self.run_id,
+                    mp_set_name=mp_set_resolved,
+                    tp_run_id=self.run_id,
+                    domain=domain_name,
+                    task_name=task_name,
+                    routing_mode="task",
+                    phase=None,
+                    recommended_model_id=tr.recommended.model_id or "",
+                    composite_score=tr.recommended.composite_score,
+                    ta_contribution=tr.recommended.ta_contribution,
+                    tb_contribution=tr.recommended.tb_contribution,
+                    tc_contribution=tr.recommended.tc_contribution,
+                    weights_ta=tr.weights.ta,
+                    weights_tb=tr.weights.tb,
+                    weights_tc=tr.weights.tc,
+                    use_persona=tr.weights.use_persona,
+                    profile_source=tr.profile_source,
+                )
+
+            for task_name, pr in result.pipeline_results.items():
+                for phase, sm in pr.phase_recommended.items():
+                    self.db.save_task_routing_result(
+                        run_id=self.run_id,
+                        mp_set_name=mp_set_resolved,
+                        tp_run_id=self.run_id,
+                        domain=domain_name,
+                        task_name=task_name,
+                        routing_mode="pipeline",
+                        phase=phase,
+                        recommended_model_id=sm.model_id,
+                        composite_score=sm.composite_score,
+                        ta_contribution=sm.ta_contribution,
+                        tb_contribution=sm.tb_contribution,
+                        tc_contribution=sm.tc_contribution,
+                        weights_ta=pr.weights.ta,
+                        weights_tb=pr.weights.tb,
+                        weights_tc=pr.weights.tc,
+                        use_persona=pr.weights.use_persona,
+                        profile_source=pr.profile_source,
+                    )
+
+            # recommendations summary
+            recommendations[domain_name] = {}
+            for task_name, tr in result.task_results.items():
+                if tr.recommended.model_id:
+                    recommendations[domain_name][task_name] = tr.recommended.model_id
 
         logger.info("ルーティング完了")
         return recommendations
@@ -427,6 +690,7 @@ class Runner:
             report_path,
             routing_results=routing,
             correlation=correlation,
+            mp_set_name=self.mp_set_name or self.config.mp_sets.default_set,
         )
         logger.info("レポート出力完了: %s", report_path)
 
@@ -451,6 +715,136 @@ class Runner:
         initializer = DomainInitializer(self.config, client)
         domain_config = await initializer.generate_profile(domain_name, description)
         initializer.write_to_yaml(domain_config)
+
+    def run_list_mp_sets(self) -> None:
+        """定義済みMPセットの一覧表示。"""
+        self._load_env(self.config_dir)
+        loader = ConfigLoader(config_dir=self.config_dir)
+        self.config = loader.load()
+
+        mp_sets = self.config.mp_sets
+        default_name = mp_sets.default_set
+
+        print()
+        print(f"定義済みMPセット（config/mp_sets.yaml）:")
+        print("=" * 55)
+
+        for name, mp_set in mp_sets.sets.items():
+            marker = " ★ デフォルト" if name == default_name else ""
+            print(f"  [{name}]{marker}")
+            print(f"  説明: {mp_set.description}")
+            print(f"  使用メトリクス: {', '.join(mp_set.metrics)}")
+            print()
+
+        print("=" * 55)
+        print()
+        print("新しいセットを追加するには config/mp_sets.yaml を編集してください。")
+
+    def run_check_mp(self, mp_set_name: str, domain: str) -> None:
+        """MPフィルタのドライラン。"""
+        self._load_env(self.config_dir)
+        loader = ConfigLoader(config_dir=self.config_dir)
+        self.config = loader.load()
+
+        mp_set = self.config.get_mp_set(mp_set_name)
+        enabled_models = self.config.get_enabled_models()
+
+        mp_layer = MPLayer(self.config)
+        result = mp_layer.run(enabled_models, mp_set_name)
+
+        dr = result.domain_results.get(domain)
+        thresholds = mp_set.thresholds.get(domain, {})
+
+        print()
+        print(f"MPフィルタ確認: セット={mp_set_name} / ドメイン={domain}")
+        print("=" * 60)
+
+        if not thresholds:
+            print(f"  ドメイン '{domain}' の閾値はこのセットに定義されていません。")
+            print("  全モデルが通過します。")
+            print("=" * 60)
+            return
+
+        print("閾値設定:")
+        for metric, threshold in thresholds.items():
+            if threshold is not None:
+                print(f"  {metric:<20s} >= {threshold}")
+            else:
+                print(f"  {metric:<20s}    チェックなし")
+        print()
+
+        print("モデル別結果:")
+        all_scores = mp_layer.get_all_scores()
+        passed_count = 0
+
+        for model in enabled_models:
+            model_scores = all_scores.get(model.model_name, {})
+            is_passed = dr and model.id in dr.passed
+            mark = "OK" if is_passed else "NG"
+            if is_passed:
+                passed_count += 1
+
+            score_parts = []
+            failed_metrics = []
+            for metric in thresholds:
+                val = model_scores.get(metric)
+                if val is not None:
+                    score_parts.append(f"{metric}={val}")
+                else:
+                    score_parts.append(f"{metric}=N/A")
+                if dr and dr.details.get(model.id, {}).get(metric) is False:
+                    failed_metrics.append(metric)
+
+            line = f"  {mark} {model.display_name:<20s} {' '.join(score_parts)}"
+            if failed_metrics:
+                line += f"  <- {', '.join(failed_metrics)} 閾値未達"
+            print(line)
+
+        print()
+        print(f"通過: {passed_count}モデル / 全{len(enabled_models)}モデル")
+        print("=" * 60)
+
+    async def run_update_mp_scores(self, source: str = "huggingface") -> None:
+        """MPスコアの自動更新（HuggingFace経由）。"""
+        self._load_env(self.config_dir)
+        loader = ConfigLoader(config_dir=self.config_dir)
+        self.config = loader.load()
+
+        enabled_models = self.config.get_enabled_models()
+        model_names = [m.model_name for m in enabled_models]
+
+        print()
+        print(f"HuggingFace Open LLM Leaderboard からスコアを取得中...")
+        print(f"取得対象モデル: {len(model_names)}件")
+        print()
+
+        fetched = fetch_from_huggingface(model_names)
+
+        scores_path = "data/mp_scores/scores.yaml"
+        report = update_scores_yaml(fetched, scores_path)
+
+        print("更新完了:")
+        for model_name in model_names:
+            if model_name in fetched:
+                print(f"  OK {model_name}")
+            else:
+                print(f"  !! {model_name}  HFリーダーボードに未掲載（手動更新推奨）")
+
+        if report.not_found:
+            print()
+            print("scores.yaml に未登録のモデル:")
+            for name in report.not_found:
+                print(f"  - {name}")
+
+        print()
+        print(f"更新済みメトリクス数: {report.updated}")
+        print("=" * 55)
+        print("手動更新が必要なメトリクス（以下は自動取得不可）:")
+        for metric in report.manual_required:
+            url = MANUAL_METRIC_URLS.get(metric, "")
+            print(f"  - {metric:<25s} -> {url}")
+        print()
+        print(f"scores.yaml を更新しました: {scores_path}")
 
     async def run_update_empirical(self, domain: str, results_path: str) -> None:
         """下流タスク実験結果から empirical プロファイルを更新する。"""

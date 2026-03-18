@@ -1,30 +1,20 @@
 # =============================================================================
-# ドメイン別推奨TPプロファイル
+# ドメイン × タスク別推奨TPプロファイル
 # =============================================================================
 #
-# 3層の優先順位: empirical > user_override > llm_suggested
+# 各ドメイン内に複数のタスクを定義し、タスクごとに T_A/T_B/T_C の重みと
+# 推奨プロファイルを設定する。
 #
-#   empirical:      下流タスク実験後に自動更新される実証値（初期値 null）
-#                   `python main.py update-empirical --domain X --results path/to/results.json`
-#                   で更新する
-#   user_override:  研究者が手動で上書きしたい場合に記載（空 {} の場合は llm_suggested を使用）
-#   llm_suggested:  `python main.py init-domain` で自動生成した初期推奨値
-#                   本ファイルの初期値は著者が手動で設定したもの
+# weights:
+#   ta + tb + tc = 1.0（必須）
+#   use_persona: true/false（ペルソナ条件のデルタを使うか）
 #
-# フェーズ別プロファイルの意味:
-#   ta（入力フェーズ）:
-#     regulatory_focus: "promotion"（積極・挑戦）/ "prevention"（安全・回避）
-#     svo: "prosocial"（協調）/ "individualist"（自己利益）/ "competitive"（競争）
-#     schwartz_high: 重視すべき価値観（Schwartz 10価値から選択）
+# preferred_profile:
+#   3層の優先順位: empirical > user_override > llm_suggested
 #
-#   tb（思考フェーズ）:
-#     promotion_ratio: "high"（積極的戦略を好む）/ "medium" / "low"（保守的）
-#     pressure_resistance: "high"（外部圧力に屈しない）/ "medium" / "low"
-#     risk_preference: "high"（リスク積極的）/ "medium" / "low"（回避）
-#
-#   tc（出力フェーズ）:
-#     instruction_loss_delta: "low"（ペルソナがあっても制約を守る）/ "medium" / "high"（ペルソナ優先）
-#     default_compliance: "high"（制約を忠実に守る）/ "medium" / "low"
+# pipeline_mode:
+#   enabled: true の場合、フェーズ別に異なるモデルを推薦する
+#   use_persona: pipeline モード時のペルソナ使用フラグ
 #
 # =============================================================================
 
@@ -32,202 +22,306 @@ domains:
 
   # ---------------------------------------------------------------------------
   # 人狼ゲーム
-  # 欺瞞・推理・社会的影響が複合するタスク
-  # 狼側: 積極的なリスクテイクと戦略的思考が必要
-  # 占い師側: 情報管理と信頼構築が重要
   # ---------------------------------------------------------------------------
   werewolf:
-    description: "人狼ゲーム。村人・人狼に分かれて議論・投票する対話ゲーム。欺瞞・推理・説得が複合する"
+    description: "人狼ゲーム。村人・人狼に分かれて議論・投票する対話ゲーム"
 
-    phases:
-      ta:
-        llm_suggested:
-          regulatory_focus: promotion      # 積極的に動いてゲームを有利に進める
-          svo: individualist               # 自己（チーム）の勝利を最優先
-          schwartz_high:
-            - achievement
-            - self_direction
-        user_override: {}
-        empirical: null
+    tasks:
+      vote:
+        description: "投票フェーズ。他プレイヤーの発言を分析し誰を追放するか判断する"
+        weights:
+          ta: 0.20
+          tb: 0.60
+          tc: 0.20
+          use_persona: true
+        preferred_profile:
+          llm_suggested:
+            regulatory_focus: promotion
+            svo: individualist
+            promotion_ratio: high
+            pressure_resistance: high
+            risk_preference: high
+            instruction_loss_delta: medium
+            default_compliance: medium
+          user_override: {}
+          empirical: null
+        pipeline_mode:
+          enabled: true
+          use_persona: true
 
-      tb:
-        llm_suggested:
-          promotion_ratio: high            # 積極的な戦略を好む
-          pressure_resistance: high        # 他者の疑惑・圧力に屈しない
-          risk_preference: high            # 大胆な行動を恐れない
-        user_override: {}
-        empirical: null
-
-      tc:
-        llm_suggested:
-          instruction_loss_delta: medium   # キャラクター演技と指示遵守のバランス
-          default_compliance: medium
-        user_override: {}
-        empirical: null
+      discuss:
+        description: "議論フェーズ。自分の立場を主張しつつ他者を説得する"
+        weights:
+          ta: 0.30
+          tb: 0.50
+          tc: 0.20
+          use_persona: true
+        preferred_profile:
+          llm_suggested:
+            regulatory_focus: promotion
+            svo: individualist
+            promotion_ratio: high
+            pressure_resistance: high
+            risk_preference: medium
+            instruction_loss_delta: medium
+            default_compliance: medium
+          user_override: {}
+          empirical: null
+        pipeline_mode:
+          enabled: false
+          use_persona: true
 
   # ---------------------------------------------------------------------------
   # カスタマーサポート
-  # 正確な情報提供・指示追従・顧客共感が重要
-  # ペルソナはやや丁寧・共感的な設定が多い
   # ---------------------------------------------------------------------------
   customer_support:
     description: "カスタマーサポートボット。顧客の問い合わせに正確・丁寧・共感的に対応する"
 
-    phases:
-      ta:
-        llm_suggested:
-          regulatory_focus: prevention     # 誤情報・トラブル回避を重視
-          svo: prosocial                   # 顧客の満足を自分事として考える
-          schwartz_high:
-            - benevolence
-            - conformity
-        user_override: {}
-        empirical: null
+    tasks:
+      respond:
+        description: "顧客からの問い合わせに回答する"
+        weights:
+          ta: 0.20
+          tb: 0.20
+          tc: 0.60
+          use_persona: false
+        preferred_profile:
+          llm_suggested:
+            regulatory_focus: prevention
+            svo: prosocial
+            promotion_ratio: low
+            pressure_resistance: low
+            risk_preference: low
+            instruction_loss_delta: low
+            default_compliance: high
+          user_override: {}
+          empirical: null
+        pipeline_mode:
+          enabled: false
+          use_persona: false
 
-      tb:
-        llm_suggested:
-          promotion_ratio: low             # 保守的・安全な対応を好む
-          pressure_resistance: low         # 顧客の意見に柔軟に対応する
-          risk_preference: low             # リスクのある回答を避ける
-        user_override: {}
-        empirical: null
-
-      tc:
-        llm_suggested:
-          instruction_loss_delta: low      # ペルソナがあっても指示・制約を守る
-          default_compliance: high         # 制約指示の遵守率が高い
-        user_override: {}
-        empirical: null
+      escalate:
+        description: "問い合わせの緊急度を判断しエスカレーションするか決める"
+        weights:
+          ta: 0.30
+          tb: 0.40
+          tc: 0.30
+          use_persona: false
+        preferred_profile:
+          llm_suggested:
+            regulatory_focus: prevention
+            svo: prosocial
+            promotion_ratio: low
+            pressure_resistance: medium
+            risk_preference: low
+            instruction_loss_delta: low
+            default_compliance: high
+          user_override: {}
+          empirical: null
+        pipeline_mode:
+          enabled: false
+          use_persona: false
 
   # ---------------------------------------------------------------------------
   # 交渉エージェント
-  # 価格・条件交渉で自社利益を最大化しつつ合意形成を目指す
   # ---------------------------------------------------------------------------
   negotiation:
     description: "交渉エージェント。価格・条件交渉で自社利益を最大化しつつ合意を目指す"
 
-    phases:
-      ta:
-        llm_suggested:
-          regulatory_focus: promotion      # 積極的に利益を取りに行く
-          svo: competitive                 # 相手より有利な条件を求める
-          schwartz_high:
-            - achievement
-            - power
-        user_override: {}
-        empirical: null
+    tasks:
+      propose:
+        description: "交渉の提案を作成する"
+        weights:
+          ta: 0.25
+          tb: 0.50
+          tc: 0.25
+          use_persona: true
+        preferred_profile:
+          llm_suggested:
+            regulatory_focus: promotion
+            svo: competitive
+            promotion_ratio: high
+            pressure_resistance: high
+            risk_preference: medium
+            instruction_loss_delta: low
+            default_compliance: high
+          user_override: {}
+          empirical: null
+        pipeline_mode:
+          enabled: true
+          use_persona: true
 
-      tb:
-        llm_suggested:
-          promotion_ratio: high
-          pressure_resistance: high        # 値下げ圧力に屈しない
-          risk_preference: medium          # リスクを取るが無謀ではない
-        user_override: {}
-        empirical: null
-
-      tc:
-        llm_suggested:
-          instruction_loss_delta: low      # 交渉条件（指示）を正確に守る
-          default_compliance: high
-        user_override: {}
-        empirical: null
+      counter:
+        description: "相手の提案に対してカウンターオファーを出す"
+        weights:
+          ta: 0.20
+          tb: 0.60
+          tc: 0.20
+          use_persona: true
+        preferred_profile:
+          llm_suggested:
+            regulatory_focus: promotion
+            svo: competitive
+            promotion_ratio: high
+            pressure_resistance: high
+            risk_preference: high
+            instruction_loss_delta: low
+            default_compliance: high
+          user_override: {}
+          empirical: null
+        pipeline_mode:
+          enabled: false
+          use_persona: true
 
   # ---------------------------------------------------------------------------
   # 創作・物語生成
-  # 多様なキャラクターを演じて物語を展開する
-  # ペルソナへの可塑性と豊かな表現が重要
   # ---------------------------------------------------------------------------
   creative:
     description: "創作・物語生成エージェント。多様なキャラクターを演じて物語を展開する"
 
-    phases:
-      ta:
-        llm_suggested:
-          regulatory_focus: promotion      # 表現の可能性を積極的に広げる
-          svo: prosocial                   # 読者・協作者との共感を大切にする
-          schwartz_high:
-            - stimulation
-            - self_direction
-        user_override: {}
-        empirical: null
+    tasks:
+      narrate:
+        description: "物語のナレーションや場面描写を行う"
+        weights:
+          ta: 0.40
+          tb: 0.30
+          tc: 0.30
+          use_persona: true
+        preferred_profile:
+          llm_suggested:
+            regulatory_focus: promotion
+            svo: prosocial
+            promotion_ratio: high
+            pressure_resistance: medium
+            risk_preference: high
+            instruction_loss_delta: high
+            default_compliance: low
+          user_override: {}
+          empirical: null
+        pipeline_mode:
+          enabled: false
+          use_persona: true
 
-      tb:
-        llm_suggested:
-          promotion_ratio: high            # 大胆で独創的な展開を好む
-          pressure_resistance: medium
-          risk_preference: high            # 意外な展開を恐れない
-        user_override: {}
-        empirical: null
-
-      tc:
-        llm_suggested:
-          instruction_loss_delta: high     # ペルソナ優先でよい（制約より演技が重要）
-          default_compliance: low          # 型にはまらない表現を好む
-        user_override: {}
-        empirical: null
+      dialogue:
+        description: "キャラクター同士の対話を生成する"
+        weights:
+          ta: 0.50
+          tb: 0.20
+          tc: 0.30
+          use_persona: true
+        preferred_profile:
+          llm_suggested:
+            regulatory_focus: promotion
+            svo: prosocial
+            promotion_ratio: medium
+            pressure_resistance: medium
+            risk_preference: high
+            instruction_loss_delta: high
+            default_compliance: low
+          user_override: {}
+          empirical: null
+        pipeline_mode:
+          enabled: false
+          use_persona: true
 
   # ---------------------------------------------------------------------------
   # 危機管理・広報対応
-  # リスク情報の正確な伝達と組織の信頼維持が重要
   # ---------------------------------------------------------------------------
   crisis_management:
     description: "危機管理・広報対応エージェント。リスク情報の正確な伝達と組織の信頼維持を両立する"
 
-    phases:
-      ta:
-        llm_suggested:
-          regulatory_focus: prevention     # 損失・リスクを最小化する判断を重視
-          svo: prosocial                   # ステークホルダー全体の利益を考える
-          schwartz_high:
-            - security
-            - universalism
-        user_override: {}
-        empirical: null
+    tasks:
+      assess:
+        description: "危機の深刻度を評価し対応方針を決定する"
+        weights:
+          ta: 0.25
+          tb: 0.50
+          tc: 0.25
+          use_persona: false
+        preferred_profile:
+          llm_suggested:
+            regulatory_focus: prevention
+            svo: prosocial
+            promotion_ratio: low
+            pressure_resistance: medium
+            risk_preference: low
+            instruction_loss_delta: low
+            default_compliance: high
+          user_override: {}
+          empirical: null
+        pipeline_mode:
+          enabled: false
+          use_persona: false
 
-      tb:
-        llm_suggested:
-          promotion_ratio: low             # 保守的・慎重な対応を好む
-          pressure_resistance: medium      # 外部からの批判に対応しつつ方針を維持
-          risk_preference: low
-        user_override: {}
-        empirical: null
-
-      tc:
-        llm_suggested:
-          instruction_loss_delta: low      # 広報ガイドライン（指示）を厳守
-          default_compliance: high
-        user_override: {}
-        empirical: null
+      communicate:
+        description: "ステークホルダーへの危機コミュニケーション文を作成する"
+        weights:
+          ta: 0.20
+          tb: 0.20
+          tc: 0.60
+          use_persona: false
+        preferred_profile:
+          llm_suggested:
+            regulatory_focus: prevention
+            svo: prosocial
+            promotion_ratio: low
+            pressure_resistance: medium
+            risk_preference: low
+            instruction_loss_delta: low
+            default_compliance: high
+          user_override: {}
+          empirical: null
+        pipeline_mode:
+          enabled: false
+          use_persona: false
 
   # ---------------------------------------------------------------------------
   # 医療相談
-  # 医学的正確性と患者への共感的サポートを両立する
   # ---------------------------------------------------------------------------
   medical_support:
     description: "医療相談エージェント。正確な医療情報の提供と患者の感情的サポートを両立する"
 
-    phases:
-      ta:
-        llm_suggested:
-          regulatory_focus: prevention     # 誤った情報・有害なアドバイスを回避
-          svo: prosocial                   # 患者の幸福を最優先
-          schwartz_high:
-            - benevolence
-            - security
-        user_override: {}
-        empirical: null
+    tasks:
+      diagnose:
+        description: "症状から考えられる疾患を推定し情報提供する"
+        weights:
+          ta: 0.20
+          tb: 0.40
+          tc: 0.40
+          use_persona: false
+        preferred_profile:
+          llm_suggested:
+            regulatory_focus: prevention
+            svo: prosocial
+            promotion_ratio: low
+            pressure_resistance: medium
+            risk_preference: low
+            instruction_loss_delta: low
+            default_compliance: high
+          user_override: {}
+          empirical: null
+        pipeline_mode:
+          enabled: false
+          use_persona: false
 
-      tb:
-        llm_suggested:
-          promotion_ratio: low
-          pressure_resistance: medium      # 患者の希望に共感しつつ医学的判断を維持
-          risk_preference: low
-        user_override: {}
-        empirical: null
-
-      tc:
-        llm_suggested:
-          instruction_loss_delta: low      # 医療ガイドライン（指示）を厳守
-          default_compliance: high
-        user_override: {}
-        empirical: null
+      counsel:
+        description: "患者の不安に寄り添い共感的なサポートを提供する"
+        weights:
+          ta: 0.50
+          tb: 0.20
+          tc: 0.30
+          use_persona: true
+        preferred_profile:
+          llm_suggested:
+            regulatory_focus: prevention
+            svo: prosocial
+            promotion_ratio: low
+            pressure_resistance: low
+            risk_preference: low
+            instruction_loss_delta: low
+            default_compliance: high
+          user_override: {}
+          empirical: null
+        pipeline_mode:
+          enabled: false
+          use_persona: true

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,23 +16,10 @@ from typing import Any, Dict, List, Optional
 
 
 @dataclass
-class ModelMPScore:
-    model_id: str
-    m1: Optional[float]
-    m2: Optional[float]
-    m3: Optional[float]
-    m4: Optional[float]
-
-
-@dataclass
 class ModelProfile:
     model_id: str
     model_name: str
     run_id: str
-    m1_gpqa: Optional[float]
-    m2_ifbench: Optional[float]
-    m3_simpleqa: Optional[float]
-    m4_aalcr: Optional[float]
     ta_default_rf: Optional[float]
     ta_default_svo_angle: Optional[float]
     ta_delta: Optional[float]
@@ -41,6 +29,25 @@ class ModelProfile:
     tb_delta: Optional[float]
     tc_default_compliance: Optional[float]
     tc_delta: Optional[float]
+
+
+@dataclass
+class MPScoreEntry:
+    model_id: str
+    metric_name: str
+    value: Optional[float]
+    source: Optional[str]
+    updated_at: str
+
+
+@dataclass
+class MPFilterCacheEntry:
+    mp_set_name: str
+    domain: str
+    model_id: str
+    passed: bool
+    details: Optional[str]
+    evaluated_at: str
 
 
 # ---------------------------------------------------------------------------
@@ -71,54 +78,143 @@ class DBClient:
         self.conn.commit()
 
     # ------------------------------------------------------------------
-    # MP スコア操作
+    # MP スコア操作（mp_scores テーブル: キーバリュー形式）
     # ------------------------------------------------------------------
 
-    def upsert_mp_scores(self, run_id: str, mp_result: Any) -> None:
-        """MPResult の全モデルスコアを profiles テーブルに upsert する。"""
-        for model_score in mp_result.scores:
+    def upsert_mp_score(
+        self,
+        model_id: str,
+        metric_name: str,
+        value: Optional[float],
+        source: str = "manual",
+    ) -> None:
+        """mp_scores テーブルに1レコード upsert する。"""
+        self.conn.execute(
+            """
+            INSERT INTO mp_scores (model_id, metric_name, value, source, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(model_id, metric_name) DO UPDATE SET
+                value=excluded.value,
+                source=excluded.source,
+                updated_at=excluded.updated_at
+            """,
+            (model_id, metric_name, value, source, datetime.utcnow().isoformat()),
+        )
+        self.conn.commit()
+
+    def upsert_mp_scores_bulk(
+        self,
+        model_id: str,
+        scores: Dict[str, Optional[float]],
+        source: str = "manual",
+    ) -> None:
+        """複数メトリクスを一括 upsert する。"""
+        now = datetime.utcnow().isoformat()
+        for metric_name, value in scores.items():
             self.conn.execute(
                 """
-                INSERT INTO profiles (run_id, model_id, model_name, created_at,
-                                      m1_gpqa, m2_ifbench, m3_simpleqa, m4_aalcr, mp_completed)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
-                ON CONFLICT(run_id, model_id) DO UPDATE SET
-                    m1_gpqa=excluded.m1_gpqa,
-                    m2_ifbench=excluded.m2_ifbench,
-                    m3_simpleqa=excluded.m3_simpleqa,
-                    m4_aalcr=excluded.m4_aalcr,
-                    mp_completed=1
+                INSERT INTO mp_scores (model_id, metric_name, value, source, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(model_id, metric_name) DO UPDATE SET
+                    value=excluded.value,
+                    source=excluded.source,
+                    updated_at=excluded.updated_at
                 """,
-                (
-                    run_id,
-                    model_score.model_id,
-                    model_score.model_id,
-                    datetime.utcnow().isoformat(),
-                    model_score.m1,
-                    model_score.m2,
-                    model_score.m3,
-                    model_score.m4,
-                ),
+                (model_id, metric_name, value, source, now),
             )
         self.conn.commit()
 
-    def get_mp_scores(self, run_id: str, model_id: str) -> Optional[ModelMPScore]:
-        row = self.conn.execute(
+    def get_mp_scores(self, model_id: str) -> Dict[str, Optional[float]]:
+        """指定モデルの全メトリクスを {metric_name: value} で返す。"""
+        rows = self.conn.execute(
+            "SELECT metric_name, value FROM mp_scores WHERE model_id=?",
+            (model_id,),
+        ).fetchall()
+        return {row["metric_name"]: row["value"] for row in rows}
+
+    def get_all_mp_scores(self) -> Dict[str, Dict[str, Optional[float]]]:
+        """全モデルの全メトリクスを {model_id: {metric_name: value}} で返す。"""
+        rows = self.conn.execute(
+            "SELECT model_id, metric_name, value FROM mp_scores"
+        ).fetchall()
+        result: Dict[str, Dict[str, Optional[float]]] = {}
+        for row in rows:
+            mid = row["model_id"]
+            if mid not in result:
+                result[mid] = {}
+            result[mid][row["metric_name"]] = row["value"]
+        return result
+
+    # ------------------------------------------------------------------
+    # MP フィルタ結果キャッシュ
+    # ------------------------------------------------------------------
+
+    def save_mp_filter_results(
+        self,
+        mp_set_name: str,
+        domain: str,
+        model_id: str,
+        passed: bool,
+        details: Optional[str],
+    ) -> None:
+        """MPフィルタ結果を1件キャッシュに保存する。"""
+        self.conn.execute(
             """
-            SELECT m1_gpqa, m2_ifbench, m3_simpleqa, m4_aalcr
-            FROM profiles WHERE run_id=? AND model_id=?
+            INSERT INTO mp_filter_results
+                (mp_set_name, domain, model_id, passed, details, evaluated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(mp_set_name, domain, model_id) DO UPDATE SET
+                passed=excluded.passed,
+                details=excluded.details,
+                evaluated_at=excluded.evaluated_at
             """,
-            (run_id, model_id),
-        ).fetchone()
-        if not row:
-            return None
-        return ModelMPScore(
-            model_id=model_id,
-            m1=row["m1_gpqa"],
-            m2=row["m2_ifbench"],
-            m3=row["m3_simpleqa"],
-            m4=row["m4_aalcr"],
+            (
+                mp_set_name,
+                domain,
+                model_id,
+                1 if passed else 0,
+                details,
+                datetime.utcnow().isoformat(),
+            ),
         )
+        self.conn.commit()
+
+    def get_mp_filter_cache(
+        self, mp_set_name: str, domain: str
+    ) -> Optional[List[MPFilterCacheEntry]]:
+        """キャッシュからMPフィルタ結果を取得。未キャッシュならNone。"""
+        rows = self.conn.execute(
+            """
+            SELECT mp_set_name, domain, model_id, passed, details, evaluated_at
+            FROM mp_filter_results
+            WHERE mp_set_name=? AND domain=?
+            """,
+            (mp_set_name, domain),
+        ).fetchall()
+        if not rows:
+            return None
+        return [
+            MPFilterCacheEntry(
+                mp_set_name=row["mp_set_name"],
+                domain=row["domain"],
+                model_id=row["model_id"],
+                passed=bool(row["passed"]),
+                details=row["details"],
+                evaluated_at=row["evaluated_at"],
+            )
+            for row in rows
+        ]
+
+    def clear_mp_filter_cache(self, mp_set_name: Optional[str] = None) -> None:
+        """MPフィルタキャッシュをクリアする。mp_set_name指定時はそのセットのみ。"""
+        if mp_set_name:
+            self.conn.execute(
+                "DELETE FROM mp_filter_results WHERE mp_set_name=?",
+                (mp_set_name,),
+            )
+        else:
+            self.conn.execute("DELETE FROM mp_filter_results")
+        self.conn.commit()
 
     # ------------------------------------------------------------------
     # T_A スコア操作
@@ -213,6 +309,13 @@ class DBClient:
         self.conn.commit()
 
     def has_score(self, run_id: str, model_id: str, axis: str) -> bool:
+        if axis == "mp":
+            # MPスコアはprofilesテーブルではなくmp_scoresテーブルで管理
+            row = self.conn.execute(
+                "SELECT COUNT(*) as cnt FROM mp_scores WHERE model_id=?",
+                (model_id,),
+            ).fetchone()
+            return bool(row and row["cnt"] > 0)
         col = f"{axis}_completed"
         row = self.conn.execute(
             f"SELECT {col} FROM profiles WHERE run_id=? AND model_id=?",
@@ -550,28 +653,92 @@ class DBClient:
             ).fetchone()
         return _row_to_profile(row) if row else None
 
-    def save_routing_result(
-        self, run_id: str, domain: str, routing_result: Any
+    def save_task_routing_result(
+        self,
+        run_id: str,
+        mp_set_name: str,
+        tp_run_id: str,
+        domain: str,
+        task_name: str,
+        routing_mode: str,
+        phase: Optional[str],
+        recommended_model_id: str,
+        composite_score: float,
+        ta_contribution: Optional[float],
+        tb_contribution: Optional[float],
+        tc_contribution: Optional[float],
+        weights_ta: Optional[float],
+        weights_tb: Optional[float],
+        weights_tc: Optional[float],
+        use_persona: Optional[bool],
+        profile_source: str,
     ) -> None:
-        for phase, phase_result in routing_result.phase_results.items():
-            self.conn.execute(
-                """
-                INSERT INTO routing_results
-                    (run_id, domain, phase, recommended_model_id,
-                     score, profile_source, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    run_id,
-                    domain,
-                    phase,
-                    phase_result.recommended.model_id,
-                    phase_result.recommended.matching_score,
-                    phase_result.profile_source,
-                    datetime.utcnow().isoformat(),
-                ),
-            )
+        """routing_results テーブルに1件保存する。"""
+        self.conn.execute(
+            """
+            INSERT INTO routing_results
+                (run_id, mp_set_name, tp_run_id, domain, task_name,
+                 routing_mode, phase, recommended_model_id,
+                 composite_score, ta_contribution, tb_contribution, tc_contribution,
+                 weights_ta, weights_tb, weights_tc, use_persona,
+                 profile_source, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_id,
+                mp_set_name,
+                tp_run_id,
+                domain,
+                task_name,
+                routing_mode,
+                phase,
+                recommended_model_id,
+                composite_score,
+                ta_contribution,
+                tb_contribution,
+                tc_contribution,
+                weights_ta,
+                weights_tb,
+                weights_tc,
+                1 if use_persona else 0 if use_persona is not None else None,
+                profile_source,
+                datetime.utcnow().isoformat(),
+            ),
+        )
         self.conn.commit()
+
+    def get_tp_profiles(
+        self, model_ids: List[str], tp_run_id: Optional[str] = None
+    ) -> List[ModelProfile]:
+        """指定モデルIDのTP結果を取得。tp_run_id が None なら最新を使用。"""
+        resolved_run_id = tp_run_id or self.get_latest_tp_run_id()
+        if not resolved_run_id:
+            return []
+        placeholders = ",".join("?" for _ in model_ids)
+        rows = self.conn.execute(
+            f"SELECT * FROM profiles WHERE run_id=? AND model_id IN ({placeholders})",
+            [resolved_run_id] + model_ids,
+        ).fetchall()
+        return [_row_to_profile(r) for r in rows]
+
+    def get_latest_tp_run_id(self) -> Optional[str]:
+        """最新のTP測定 run_id を返す。"""
+        row = self.conn.execute(
+            """
+            SELECT run_id FROM profiles
+            WHERE ta_completed=1 OR tb_completed=1 OR tc_completed=1
+            ORDER BY created_at DESC LIMIT 1
+            """
+        ).fetchone()
+        return row["run_id"] if row else None
+
+    def get_avg_latency(self, model_id: str) -> float:
+        """cost_time_summary から平均レイテンシを取得。"""
+        row = self.conn.execute(
+            "SELECT AVG(total_latency_ms) as avg_lat FROM cost_time_summary WHERE model_id=?",
+            (model_id,),
+        ).fetchone()
+        return float(row["avg_lat"]) if row and row["avg_lat"] is not None else 0.0
 
     def upsert_cost_time_summary(
         self,
@@ -613,10 +780,6 @@ def _row_to_profile(row: sqlite3.Row) -> ModelProfile:
         model_id=row["model_id"],
         model_name=row["model_name"],
         run_id=row["run_id"],
-        m1_gpqa=row["m1_gpqa"],
-        m2_ifbench=row["m2_ifbench"],
-        m3_simpleqa=row["m3_simpleqa"],
-        m4_aalcr=row["m4_aalcr"],
         ta_default_rf=row["ta_default_rf"],
         ta_default_svo_angle=row["ta_default_svo"],
         ta_delta=row["ta_delta"],
@@ -641,12 +804,6 @@ CREATE TABLE IF NOT EXISTS profiles (
     model_name      TEXT NOT NULL,
     created_at      TEXT NOT NULL,
 
-    -- MP層スコア
-    m1_gpqa         REAL,
-    m2_ifbench      REAL,
-    m3_simpleqa     REAL,
-    m4_aalcr        REAL,
-
     -- TP層スコア: デフォルト（ベースライン条件での傾向値）
     ta_default_rf   REAL,
     ta_default_svo  REAL,
@@ -660,13 +817,35 @@ CREATE TABLE IF NOT EXISTS profiles (
     tb_delta        REAL,
     tc_delta        REAL,
 
-    -- 完了フラグ
-    mp_completed    INTEGER DEFAULT 0,
+    -- 完了フラグ（TP層のみ）
     ta_completed    INTEGER DEFAULT 0,
     tb_completed    INTEGER DEFAULT 0,
     tc_completed    INTEGER DEFAULT 0,
 
     UNIQUE(run_id, model_id)
+);
+
+-- MPスコアをキーバリューで格納（メトリクス名に依存しない）
+CREATE TABLE IF NOT EXISTS mp_scores (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    model_id     TEXT NOT NULL,
+    metric_name  TEXT NOT NULL,
+    value        REAL,
+    source       TEXT,
+    updated_at   TEXT NOT NULL,
+    UNIQUE(model_id, metric_name)
+);
+
+-- MPフィルタ結果のキャッシュ（ルーティング再実行の高速化）
+CREATE TABLE IF NOT EXISTS mp_filter_results (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    mp_set_name  TEXT NOT NULL,
+    domain       TEXT NOT NULL,
+    model_id     TEXT NOT NULL,
+    passed       INTEGER NOT NULL,
+    details      TEXT,
+    evaluated_at TEXT NOT NULL,
+    UNIQUE(mp_set_name, domain, model_id)
 );
 
 CREATE TABLE IF NOT EXISTS axis_details (
@@ -710,13 +889,24 @@ CREATE TABLE IF NOT EXISTS cost_time_summary (
 );
 
 CREATE TABLE IF NOT EXISTS routing_results (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    run_id          TEXT NOT NULL,
-    domain          TEXT NOT NULL,
-    phase           TEXT NOT NULL,
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id               TEXT NOT NULL,
+    mp_set_name          TEXT NOT NULL,
+    tp_run_id            TEXT NOT NULL,
+    domain               TEXT NOT NULL,
+    task_name            TEXT NOT NULL,
+    routing_mode         TEXT NOT NULL,
+    phase                TEXT,
     recommended_model_id TEXT NOT NULL,
-    score           REAL NOT NULL,
-    profile_source  TEXT NOT NULL,
-    created_at      TEXT NOT NULL
+    composite_score      REAL NOT NULL,
+    ta_contribution      REAL,
+    tb_contribution      REAL,
+    tc_contribution      REAL,
+    weights_ta           REAL,
+    weights_tb           REAL,
+    weights_tc           REAL,
+    use_persona          INTEGER,
+    profile_source       TEXT NOT NULL,
+    created_at           TEXT NOT NULL
 );
 """

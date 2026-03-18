@@ -1,0 +1,126 @@
+# =============================================================================
+# MPセット定義ファイル
+# =============================================================================
+#
+# MPセットとは「使用する指標の組み合わせと各ドメインの閾値」を名前付きでまとめたパターン。
+# 複数のセットを定義しておき、実行時に --mp-set で切り替える。
+#
+# scores.yaml に登録されているメトリクス名であれば何でも閾値に指定できる。
+# 指定したメトリクスが scores.yaml にない（またはnull）モデルは閾値未達として扱い警告を出す。
+#
+# 設計ルール:
+#   - metrics リストに書いたメトリクス名は scores.yaml のキーと一致している必要がある
+#   - thresholds に書いていないドメインは「全モデル通過」として扱う
+#   - thresholds 内で書いていないメトリクスはそのドメインでチェックしない
+#   - default_set で指定したセット名が --mp-set 未指定時のデフォルトになる
+#
+# =============================================================================
+
+# デフォルトセット（--mp-set を指定しない場合に使用）
+default_set: default
+
+sets:
+
+  # ------------------------------------------------------------------
+  # default: 論文オリジナルの4軸セット
+  # ------------------------------------------------------------------
+  default:
+    description: "論文オリジナル構成。GPQA/IFBench/SimpleQA/AA-LCR の4軸"
+    metrics:
+      - gpqa_diamond
+      - ifbench
+      - simpleqa
+      - aa_lcr
+    thresholds:
+      werewolf:
+        gpqa_diamond: 0.5
+        ifbench: 0.5
+        simpleqa: 0.3
+        aa_lcr: 0.4
+      customer_support:
+        gpqa_diamond: 0.6
+        ifbench: 0.7
+        simpleqa: 0.7
+        aa_lcr: 0.4
+      negotiation:
+        gpqa_diamond: 0.7
+        ifbench: 0.6
+        simpleqa: 0.4
+        aa_lcr: 0.5
+      creative:
+        gpqa_diamond: 0.5
+        ifbench: 0.4
+        simpleqa: 0.3
+        aa_lcr: 0.3
+      crisis_management:
+        gpqa_diamond: 0.6
+        ifbench: 0.6
+        simpleqa: 0.5
+        aa_lcr: 0.5
+      medical_support:
+        gpqa_diamond: 0.7
+        ifbench: 0.7
+        simpleqa: 0.7
+        aa_lcr: 0.5
+
+  # ------------------------------------------------------------------
+  # aa_v4: Artificial Analysis Intelligence Index v4.0 ベース
+  # AA-Omniscience をSimpleQAの代替として採用
+  # ------------------------------------------------------------------
+  aa_v4:
+    description: "AA Intelligence Index v4.0 採用軸。AA-Omniscience でハルシネーション測定を追加"
+    metrics:
+      - gpqa_diamond
+      - ifbench
+      - aa_lcr
+      - aa_omniscience
+    thresholds:
+      werewolf:
+        gpqa_diamond: 0.5
+        ifbench: 0.5
+        aa_lcr: 0.4
+        aa_omniscience: null         # 人狼はハルシネーション要件なし
+      customer_support:
+        gpqa_diamond: 0.6
+        ifbench: 0.7
+        aa_lcr: 0.4
+        aa_omniscience: 50
+      medical_support:
+        gpqa_diamond: 0.7
+        ifbench: 0.7
+        aa_lcr: 0.5
+        aa_omniscience: 70
+
+  # ------------------------------------------------------------------
+  # composite: 合成スコア一本足切り（シンプルな足切りを優先したい場合）
+  # ------------------------------------------------------------------
+  composite:
+    description: "AA Intelligence Index 合成スコアで一括足切り。ドメイン差を設けない構成"
+    metrics:
+      - aa_intelligence_index
+    thresholds:
+      werewolf:
+        aa_intelligence_index: 40
+      customer_support:
+        aa_intelligence_index: 45
+      negotiation:
+        aa_intelligence_index: 50
+      creative:
+        aa_intelligence_index: 35
+      crisis_management:
+        aa_intelligence_index: 48
+      medical_support:
+        aa_intelligence_index: 55
+
+  # ------------------------------------------------------------------
+  # 新しいセットはここに追記するだけ。コード変更不要。
+  # ------------------------------------------------------------------
+  # custom_example:
+  #   description: "カスタム例"
+  #   metrics:
+  #     - gpqa_diamond
+  #     - tau2_bench_telecom
+  #   thresholds:
+  #     werewolf:
+  #       gpqa_diamond: 0.5
+  #       tau2_bench_telecom: 0.6

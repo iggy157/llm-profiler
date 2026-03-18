@@ -1,0 +1,17 @@
+{
+  "werewolf": {
+    "vote": {
+      "recommended": "",
+      "composite_score": 0,
+      "ta_contribution": 0,
+      "tb_contribution": 0,
+      "tc_contribution": 0,
+      "weights": {
+        "ta": 0.2,
+        "tb": 0.6,
+        "tc": 0.2
+      },
+      "profile_source": "llm_suggested"
+    }
+  }
+}
